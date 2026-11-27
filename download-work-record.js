@@ -11,6 +11,21 @@ const POLL_INTERVAL = 3000;
 const MAX_POLL_RETRIES = 60;
 
 /**
+ * 判断导出进度查询错误是否表示导出任务本身已失败。
+ * 这类错误继续轮询同一个任务不会成功，需要重新创建导出任务。
+ * @param {Error} error 查询错误
+ * @returns {boolean}
+ */
+function isTerminalExportError(error) {
+  const message = String(error && error.message ? error.message : '');
+  return (
+    /code:323908\b/.test(message) ||
+    /导出时文档内容读取失败/.test(message) ||
+    /重新打开文档/.test(message)
+  );
+}
+
+/**
  * 下载工作记录excel数据
  */
 class DownloadWorkRecord {
@@ -115,6 +130,8 @@ class DownloadWorkRecord {
   static async getDownloadUrl(taskId) {
     let consecutiveErrors = 0;
     const maxConsecutiveErrors = 3;
+    let taskRecreates = 0;
+    const maxTaskRecreates = 2;
 
     for (let retry = 0; retry < MAX_POLL_RETRIES; retry++) {
       if (retry > 0) {
@@ -126,15 +143,14 @@ class DownloadWorkRecord {
           'manage.export_progress',
           { task_id: taskId },
         );
-        const progress = Number(result.progress || 0);
-        console.info(`----> 腾讯文档导出进度：${progress}%`);
-
-        // 重置连续错误计数
         consecutiveErrors = 0;
 
         if (result.error) {
-          throw new Error(`腾讯文档导出失败：${result.error}`);
+          throw new Error(`腾讯文档导出任务失败：${result.error}`);
         }
+
+        const progress = Number(result.progress || 0);
+        console.info(`----> 腾讯文档导出进度：${progress}%`);
 
         if (progress >= 100) {
           if (!result.file_url) {
@@ -149,14 +165,26 @@ class DownloadWorkRecord {
           `----> 腾讯文档导出进度查询失败（第 ${consecutiveErrors} 次）：${error.message}`,
         );
 
-        // 如果是连续错误且超过阈值，抛出异常
+        // 导出任务已失败时，重建任务比继续轮询同一任务更有效
+        if (isTerminalExportError(error)) {
+          if (taskRecreates >= maxTaskRecreates) {
+            throw new Error(
+              `腾讯文档导出任务重建 ${maxTaskRecreates} 次后仍失败，最后错误：${error.message}`,
+            );
+          }
+          taskRecreates++;
+          console.info(`----> 导出任务已失败，重新创建导出任务（第 ${taskRecreates} 次）`);
+          taskId = await DownloadWorkRecord.createExportTask();
+          consecutiveErrors = 0;
+          continue;
+        }
+
         if (consecutiveErrors >= maxConsecutiveErrors) {
           throw new Error(
             `腾讯文档导出服务连续 ${maxConsecutiveErrors} 次查询失败，最后错误：${error.message}`,
           );
         }
 
-        // 单次错误继续重试
         console.info('----> 等待 3 秒后重试...');
       }
     }
