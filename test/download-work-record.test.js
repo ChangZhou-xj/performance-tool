@@ -10,7 +10,7 @@ var originalGetWorkRecordPath = service.getWorkRecordPath;
 service.removeFile = async function () {}; // no-op
 service.getWorkRecordPath = function () { return '/tmp/mock-work-record.xlsx'; };
 
-var { DownloadWorkRecord } = require('../download-work-record');
+var DownloadWorkRecord = require('../download-work-record');
 
 // 立即恢复 service 对象，避免影响后续测试文件；
 // download-work-record.js 内部已通过解构拿到 mock 值，不受恢复影响。
@@ -19,11 +19,14 @@ service.getWorkRecordPath = originalGetWorkRecordPath;
 
 describe('DownloadWorkRecord.main() 退出码', function () {
   var originalExit;
+  var originalProcessExitCode;
   var exitCode;
   var originals = {};
 
   beforeEach(function () {
     originalExit = process.exit;
+    originalProcessExitCode = process.exitCode;
+    process.exitCode = undefined;
     exitCode = undefined;
     process.exit = function (code) { exitCode = code; };
 
@@ -35,6 +38,7 @@ describe('DownloadWorkRecord.main() 退出码', function () {
 
   afterEach(function () {
     process.exit = originalExit;
+    process.exitCode = originalProcessExitCode;
     DownloadWorkRecord.getOperationId = originals.getOperationId;
     DownloadWorkRecord.getDownloadUrl = originals.getDownloadUrl;
     DownloadWorkRecord.getDocsStream = originals.getDocsStream;
@@ -48,7 +52,7 @@ describe('DownloadWorkRecord.main() 退出码', function () {
 
     await DownloadWorkRecord.main();
 
-    assert.equal(exitCode, 1, '认证失败应 process.exit(1)');
+    assert.equal(process.exitCode, 1, '认证失败应设置 process.exitCode = 1');
   });
 
   it('下载链接获取超时时以退出码 1 退出', async function () {
@@ -59,7 +63,7 @@ describe('DownloadWorkRecord.main() 退出码', function () {
 
     await DownloadWorkRecord.main();
 
-    assert.equal(exitCode, 1, '下载失败应 process.exit(1)');
+    assert.equal(process.exitCode, 1, '下载失败应设置 process.exitCode = 1');
   });
 
   it('全部成功时不调用 process.exit', async function () {

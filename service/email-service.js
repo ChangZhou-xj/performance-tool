@@ -230,11 +230,30 @@ class EmailService {
           }
           .email-container {
             background-color: #ffffff;
-            max-width: 900px;
+            max-width: 1280px;
             margin: 0 auto;
             padding: 30px 40px;
             border-radius: 8px;
             box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+          }
+          .work-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 8px 0 16px 0;
+            font-size: 13px;
+            line-height: 1.6;
+            color: #1a1a1a;
+          }
+          .work-table th, .work-table td {
+            border: 1px solid #999999;
+            padding: 8px 6px;
+            vertical-align: middle;
+            word-break: break-word;
+          }
+          .work-table th {
+            background-color: #f2f4f8;
+            font-weight: 600;
+            text-align: center;
           }
           .section-title {
             color: #1a1a1a;
@@ -322,6 +341,71 @@ class EmailService {
   }
 
   /**
+   * 解析一行 Markdown 表格单元格
+   */
+  parseTableRow(line) {
+    let s = String(line || '').trim();
+    if (s.startsWith('|')) s = s.slice(1);
+    if (s.endsWith('|')) s = s.slice(0, -1);
+    // 按未转义的 | 切分
+    const cells = s.split(/(?<!\\)\|/);
+    return cells.map((c) => c.replace(/\\\|/g, '|').trim());
+  }
+
+  isTableSeparator(line) {
+    if (!line || !line.includes('-')) return false;
+    const cells = this.parseTableRow(line);
+    return cells.length > 0 && cells.every((c) => /^:?-{3,}:?$/.test(c));
+  }
+
+  /**
+   * 将 Markdown 表格行数组渲染为 HTML 表格。
+   * 第一列形如 待完成(n)/已完成(n)/待解决(n) 的分组标签，若后续行第一列为空，则自动用 rowspan 纵向合并。
+   */
+  renderTable(tableLines) {
+    const headers = this.parseTableRow(tableLines[0]);
+    const bodyRows = tableLines.slice(2).map((l) => this.parseTableRow(l));
+
+    const rowMeta = bodyRows.map(() => ({ span: 1, skip: false }));
+    let groupStart = -1;
+    let merging = false;
+    bodyRows.forEach((row, r) => {
+      const label = (row[0] || '').trim();
+      if (r === 0 || label !== '') {
+        groupStart = r;
+        merging = /^(待完成|已完成|待解决)\(\d+\)$/.test(label);
+      } else if (merging && groupStart >= 0) {
+        rowMeta[r].skip = true;
+        rowMeta[groupStart].span += 1;
+      }
+    });
+
+    let html = '<table class="work-table" border="1" cellspacing="0" cellpadding="6" style="width:100%;border-collapse:collapse;font-size:13px;line-height:1.6;margin:8px 0 16px 0;">';
+    html += '<thead><tr>';
+    for (let hIdx = 0; hIdx < headers.length; hIdx++) {
+      const nowrap = hIdx <= 1 ? 'white-space:nowrap;' : '';
+      html += `<th style="border:1px solid #999999;background-color:#f2f4f8;padding:8px 6px;text-align:center;font-weight:600;${nowrap}">${this.renderInlineMarkdown(headers[hIdx])}</th>`;
+    }
+    html += '</tr></thead><tbody>';
+
+    bodyRows.forEach((row, r) => {
+      html += '<tr>';
+      for (let c = 0; c < headers.length; c++) {
+        if (c === 0 && rowMeta[r].skip) continue;
+        const val = row[c] !== undefined ? row[c] : '';
+        const rowspanAttr = c === 0 && rowMeta[r].span > 1 ? ` rowspan="${rowMeta[r].span}"` : '';
+        const align = c <= 1 ? 'center' : 'left';
+        const nowrap = c <= 1 ? 'white-space:nowrap;' : '';
+        html += `<td${rowspanAttr} style="border:1px solid #999999;padding:8px 6px;vertical-align:middle;text-align:${align};${nowrap}">${this.renderInlineMarkdown(val)}</td>`;
+      }
+      html += '</tr>';
+    });
+
+    html += '</tbody></table>';
+    return html;
+  }
+
+  /**
    * 将文本内容转换为HTML
    * @param {string} content - 文本内容
    * @returns {string} HTML内容
@@ -341,10 +425,33 @@ class EmailService {
         continue;
       }
 
+      // 处理 Markdown 表格（含紧随其后的分隔行 | --- | --- |）
+      if (trimmedLine.startsWith('|') && i + 1 < lines.length && this.isTableSeparator(lines[i + 1])) {
+        const tableLines = [lines[i], lines[i + 1]];
+        i += 2;
+        while (i < lines.length && lines[i].trim().startsWith('|')) {
+          tableLines.push(lines[i]);
+          i++;
+        }
+        i--; // 循环末尾会再 i++
+        html += this.renderTable(tableLines);
+        continue;
+      }
+
       // 处理章节标题（一、二、三等）
       if (/^[一二三四五六七八九十]、/.test(trimmedLine)) {
         currentSection = trimmedLine;
         html += `<div class="section-title">${this.renderInlineMarkdown(trimmedLine)}</div>`;
+        continue;
+      }
+
+      // 处理新版日报子标题（1、需求 / 2、缺陷）与缺陷统计行
+      if (/^\d+、\s*(需求|缺陷)$/.test(trimmedLine)) {
+        html += `<div style="font-weight:bold;font-size:14px;margin:14px 0 6px 16px;color:#1a1a1a;">${this.renderInlineMarkdown(trimmedLine)}</div>`;
+        continue;
+      }
+      if (/^缺陷日报\(/.test(trimmedLine)) {
+        html += `<div style="font-weight:600;font-size:13px;margin:8px 0 6px 24px;color:#1a1a1a;">${this.renderInlineMarkdown(trimmedLine)}</div>`;
         continue;
       }
 

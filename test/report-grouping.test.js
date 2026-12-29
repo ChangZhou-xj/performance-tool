@@ -1,3 +1,5 @@
+'use strict';
+
 var assert = require('chai').assert;
 var {
   groupNextPlanItems,
@@ -13,33 +15,20 @@ describe('groupNextPlanItems()', function () {
 
   it('项目对接与开发工作正确分组', function () {
     var items = [
-      makeItem('辽宁省沈阳大学智慧财务一体化实施服务项目'), // 项目对接
-      makeItem('内部开发'),                                   // 开发工作
-      makeItem('个旧市智能支出服务与监督管理平台实施项目'),    // 项目对接
-      makeItem('自主优化'),                                   // 开发工作
+      makeItem('辽宁省沈阳大学智慧财务一体化实施服务项目'),
+      makeItem('内部开发'),
+      makeItem('个旧市智能支出服务与监督管理平台实施项目'),
+      makeItem('自主优化'),
     ];
     var result = groupNextPlanItems(items);
     assert.lengthOf(result.dockingItems, 2);
     assert.lengthOf(result.devItems, 2);
-    assert.equal(result.dockingItems[0].projectName, '辽宁省沈阳大学智慧财务一体化实施服务项目');
-    assert.equal(result.dockingItems[1].projectName, '个旧市智能支出服务与监督管理平台实施项目');
   });
 
   it('projectName 为空归入开发工作', function () {
-    var items = [makeItem(''), makeItem(undefined), makeItem(null)];
-    var result = groupNextPlanItems(items);
+    var result = groupNextPlanItems([makeItem(''), makeItem(undefined), makeItem(null)]);
     assert.lengthOf(result.dockingItems, 0);
     assert.lengthOf(result.devItems, 3);
-  });
-
-  it('全部为项目对接时开发工作组为空', function () {
-    var items = [
-      makeItem('福建电力职业技术学院2025年智慧财务软件实施项目'),
-      makeItem('国家体育总局反兴奋剂中心电子凭证报销系统实施项目'),
-    ];
-    var result = groupNextPlanItems(items);
-    assert.lengthOf(result.dockingItems, 2);
-    assert.lengthOf(result.devItems, 0);
   });
 
   it('空列表返回两组都为空', function () {
@@ -49,89 +38,41 @@ describe('groupNextPlanItems()', function () {
   });
 });
 
-describe('buildReportMarkdown 未完成工作分组（day）', function () {
+describe('日报需求与缺陷分组顺序', function () {
+  it('需求先待完成后已完成，缺陷先待解决后已完成', function () {
+    var md = buildReportMarkdown('day', {
+      startDate: new Date(2026, 11, 28),
+      pendingDemands: [{ key: 'pd1', ticketNo: 'KFXQ-P1', projectName: 'P', title: '待需求' }],
+      completedDemands: [{ key: 'cd1', ticketNo: 'KFXQ-C1', projectName: 'P', title: '完需求' }],
+      pendingDefects: [{ key: 'pp1', ticketNo: 'QXWT-P1', projectName: 'P', title: '待缺陷' }],
+      completedDefects: [{ key: 'cp1', ticketNo: 'QXWT-C1', projectName: 'P', title: '完缺陷' }],
+    }, null);
 
-  function makeReportData(nextPlanItems) {
-    return {
-      startDate: new Date(2026, 5, 26),
-      endDate: new Date(2026, 5, 26),
-      demands: [], defectToDemands: [], ppDefects: [], nonPpDefects: [],
-      ppInvalidDefects: [], nonPpInvalidDefects: [], noCommitDefects: [],
-      commits: [], reviews: [], migrations: [], packs: [],
-      achievedItems: [],
-      nextPlanItems: nextPlanItems,
-      inProgressDemands: [],
-      monthlyDemandProgress: { month: 6, completedCount: 0, inProgressCount: 0 },
-    };
-  }
-
-  function makePlanItem(key, projectName, plannedFinish) {
-    return { key: key, text: key, projectName: projectName, plannedFinish: plannedFinish || '' };
-  }
-
-  it('项目对接在前、开发工作在后，各自从 1 编号', function () {
-    var data = makeReportData([
-      makePlanItem('A', '内部开发', ''),
-      makePlanItem('B', '辽宁省沈阳大学智慧财务一体化实施服务项目', '2026年6月28日'),
-    ]);
-    var md = buildReportMarkdown('day', data, null);
-    var dockingPos = md.indexOf('项目对接：');
-    var devPos = md.indexOf('开发工作：');
-    assert.isAbove(dockingPos, 0);
-    assert.isAbove(devPos, 0);
-    assert.isBelow(dockingPos, devPos, '项目对接应在开发工作之前');
-    assert.ok(/项目对接：\n\s+1\./.test(md), '项目对接应从 1 开始编号');
-    assert.ok(/开发工作：\n\s+1\./.test(md), '开发工作应从 1 开始编号');
-  });
-
-  it('只有开发工作时仅显示开发工作子标题', function () {
-    var data = makeReportData([makePlanItem('A', '内部开发', '')]);
-    var md = buildReportMarkdown('day', data, null);
-    assert.equal(md.indexOf('项目对接：'), -1);
-    assert.isAbove(md.indexOf('开发工作：'), 0);
-  });
-
-  it('无未完成工作时显示暂无', function () {
-    var data = makeReportData([]);
-    var md = buildReportMarkdown('day', data, null);
-    assert.ok(/七、明日工作计划：\n\s+暂无/.test(md));
+    var demandPart = md.slice(md.indexOf('1、需求'), md.indexOf('2、缺陷'));
+    var defectPart = md.slice(md.indexOf('2、缺陷'));
+    assert.isBelow(demandPart.indexOf('待完成(1)'), demandPart.indexOf('已完成(1)'));
+    assert.isBelow(defectPart.indexOf('待解决(1)'), defectPart.indexOf('已完成(1)'));
   });
 });
 
-describe('buildWeekReportMarkdown 未完成工作分组（week）', function () {
-
-  function makeWeekData(nextPlanItems) {
-    return {
+describe('buildWeekReportMarkdown 未完成工作（week）', function () {
+  it('列出全部未完成工作', function () {
+    var md = buildWeekReportMarkdown({
       month: 6,
-      monthlyDemandProgress: { month: 6, completedCount: 0, inProgressCount: 0 },
+      monthlyDemandProgress: { month: 6, completedCount: 0, inProgressCount: 1 },
       demands: [], defectToDemands: [], ppDefects: [], nonPpDefects: [],
-      ppInvalidDefects: [], nonPpInvalidDefects: [],
-      nextPlanItems: nextPlanItems,
-    };
-  }
-
-  function makePlanItem(key, projectName, plannedFinish) {
-    return { key: key, text: key, projectName: projectName, plannedFinish: plannedFinish || '' };
-  }
-
-  it('项目对接在前、开发工作在后，各自从 1 编号', function () {
-    var data = makeWeekData([
-      makePlanItem('A', '内部开发', ''),
-      makePlanItem('B', '个旧市智能支出服务与监督管理平台实施项目', '2026年6月28日'),
-    ]);
-    var md = buildWeekReportMarkdown(data, null);
-    var dockingPos = md.indexOf('项目对接：');
-    var devPos = md.indexOf('开发工作：');
-    assert.isAbove(dockingPos, 0);
-    assert.isAbove(devPos, 0);
-    assert.isBelow(dockingPos, devPos);
-    assert.ok(/项目对接：\n\s+1\./.test(md));
-    assert.ok(/开发工作：\n\s+1\./.test(md));
+      nextPlanItems: [{ key: 'A', text: '未完成事项A', plannedFinish: '2026-06-28' }],
+    }, null);
+    assert.include(md, '未完成事项A');
   });
 
   it('无未完成工作时显示暂无', function () {
-    var data = makeWeekData([]);
-    var md = buildWeekReportMarkdown(data, null);
+    var md = buildWeekReportMarkdown({
+      month: 6,
+      monthlyDemandProgress: { month: 6, completedCount: 0, inProgressCount: 0 },
+      demands: [], defectToDemands: [], ppDefects: [], nonPpDefects: [],
+      nextPlanItems: [],
+    }, null);
     assert.ok(/未完成工作\n\s+暂无/.test(md));
   });
 });

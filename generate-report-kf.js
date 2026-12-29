@@ -6,7 +6,7 @@ const xlsx = require('xlsx');
 const { getWorkRecordPath } = require('./service/index');
 const { USER_NAME, DEPARTMENT } = require('./config');
 const { isEmpty } = require('./service');
-const { batchQueryWorkorders, formatHandlerInfo } = require('./service/a8-service');
+const { fetchWorkOrderList, formatHandlerInfo } = require('./service/a8-service');
 const { matchProject } = require('./service/project-match');
 
 const REPORT_TYPE_MAP = {
@@ -73,15 +73,28 @@ function getDateRange(type, targetDate) {
 }
 
 function parseDate(dateStr) {
-	const parts = String(dateStr || '').split(/[年月日]/).filter(Boolean);
-	if (parts.length !== 3) return null;
+	const str = String(dateStr || '').trim();
+	if (!str) return null;
 
-	const year = parseInt(parts[0], 10);
-	const month = parseInt(parts[1], 10) - 1;
-	const day = parseInt(parts[2], 10);
+	let year;
+	let month;
+	let day;
+	if (/^\d{4}-\d{1,2}-\d{1,2}/.test(str)) {
+		const parts = str.slice(0, 10).split('-');
+		year = parseInt(parts[0], 10);
+		month = parseInt(parts[1], 10) - 1;
+		day = parseInt(parts[2], 10);
+	} else {
+		const parts = str.split(/[年月日]/).filter(Boolean);
+		if (parts.length !== 3) return null;
+		year = parseInt(parts[0], 10);
+		month = parseInt(parts[1], 10) - 1;
+		day = parseInt(parts[2], 10);
+	}
+
 	const date = new Date(year, month, day);
-
 	if (
+		isNaN(date.getTime()) ||
 		date.getFullYear() !== year ||
 		date.getMonth() !== month ||
 		date.getDate() !== day
@@ -89,6 +102,31 @@ function parseDate(dateStr) {
 		return null;
 
 	return date;
+}
+
+function parseDateTime(dateTimeStr) {
+	const str = String(dateTimeStr || '').trim();
+	const m = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+	if (!m) return null;
+	const date = new Date(
+		Number(m[1]),
+		Number(m[2]) - 1,
+		Number(m[3]),
+		Number(m[4] || 0),
+		Number(m[5] || 0),
+		Number(m[6] || 0),
+		0,
+	);
+	return isNaN(date.getTime()) ? null : date;
+}
+
+function formatISODate(date) {
+	const pad = (v) => String(v).padStart(2, '0');
+	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function formatDateTimeParam(date, endOfDay = false) {
+	return `${formatISODate(date)} ${endOfDay ? '23:59:59' : '00:00:00'}`;
 }
 
 function isDateInRange(dateStr, startDate, endDate) {
@@ -489,178 +527,284 @@ function buildWeekReportMarkdown(reportData, a8InfoMap = null) {
 	return markdown;
 }
 
-async function extractDeveloperReportData(type, targetDate, customWorkRecordPath) {
-	const workRecordPath = customWorkRecordPath || getWorkRecordPath();
-	const workbook = xlsx.readFile(workRecordPath);
-	const worksheet = workbook.Sheets['工作记录'];
-	const data = xlsx.utils.sheet_to_json(worksheet, { header: 1 });
-
-	if (!data || data.length === 0) {
-		return null;
-	}
-
-	const headers = data[0];
-	const colIndex = getColumnIndexMap(headers);
-	const { startDate, endDate } = getDateRange(type, targetDate);
-	const { startDate: monthStartDate, endDate: monthEndDate } = getDateRange(
-		'month',
-		targetDate,
-	);
-
-	const demands = [];
-	const defectToDemands = [];
-	const ppDefects = [];
-	const nonPpDefects = [];
-	const ppInvalidDefects = [];
-	const nonPpInvalidDefects = [];
-	const noCommitDefects = [];
-	const commits = [];
-	const reviews = [];
-	const migrations = [];
-	const packs = [];
-	const achievedItems = [];
-	const nextPlanItems = [];
-	const inProgressDemands = [];
-	const monthlyDemandProgress = {
-		month: monthStartDate.getMonth() + 1,
-		completedCount: 0,
-		inProgressCount: 0,
-	};
-	const includeDefectSourceInfo = type === 'day';
-	const formatBaseItem = (item) =>
-		formatBaseLine(item, { includeDefectSourceInfo });
-
-	// 专门用于“明日/下周/下月工作计划”的格式化：在基础行末尾追加计划完成时间
-	const formatNextPlanItem = (item) => {
-		const base = formatBaseLine(item, { includeDefectSourceInfo });
-		const plan = item.plannedFinish ? `【计划完成:${item.plannedFinish}】` : '【计划完成:未填写】';
-		return `${base}${plan}`;
-	};
-
-	for (let i = 1; i < data.length; i++) {
-		const row = data[i];
-		const registrant = getText(row, colIndex.registrant);
-		const regDate = getText(row, colIndex.regDate);
-
-		if (registrant !== USER_NAME) {
-			continue;
-		}
-
-		const record = buildRecord(row, colIndex);
-		if (isEmpty(record.category) && isEmpty(record.taskContent) && isEmpty(record.commitInfo)) {
-			continue;
-		}
-
-		const isDemand = isDemandCategory(record.category);
-		const isMonthDemandCompleted =
-			isDemand &&
-			completedTaskStatuses.has(record.taskStatus) &&
-			isDateInRange(regDate, monthStartDate, monthEndDate);
-		const isMonthDemandInProgress =
-			isDemand &&
-			inProgressTaskStatuses.has(record.taskStatus) &&
-			isDateInRange(record.registerDate, monthStartDate, monthEndDate);
-
-		if (isMonthDemandCompleted) {
-			monthlyDemandProgress.completedCount += 1;
-		}
-
-		if (isMonthDemandInProgress) {
-			monthlyDemandProgress.inProgressCount += 1;
-		}
-
-		if (inProgressTaskStatuses.has(record.taskStatus)) {
-			pushUnique(nextPlanItems, record, formatNextPlanItem);
-			if (isDemand) {
-				pushUnique(inProgressDemands, record, formatInProgressDemand);
-			}
-		}
-
-		if (!isDateInRange(regDate, startDate, endDate)) {
-			continue;
-		}
-
-		if (isDemand && allowedTaskStatuses.has(record.taskStatus)) {
-			pushUnique(demands, record, formatBaseItem);
-		}
-
-		if (record.category === '缺陷转需求' && allowedTaskStatuses.has(record.taskStatus)) {
-			pushUnique(defectToDemands, record, formatBaseItem);
-		}
-
-		if (
-			(isDemand || record.category === '缺陷转需求' || record.category.includes('缺陷')) &&
-			!record.category.startsWith('代码迁移-') &&
-			completedTaskStatuses.has(record.taskStatus)
-		) {
-			pushUnique(achievedItems, record, formatBaseItem);
-		}
-
-		if (record.category.includes('缺陷') && record.category !== '缺陷转需求' && !record.category.startsWith('代码迁移-')) {
-			if (isNoCommitDefect(record.category)) {
-				pushUnique(noCommitDefects, record, formatNoCommitDefectLine);
-			} else if (isInvalidDefect(record.category)) {
-				const targetList = /^QXWT-/i.test(record.ticketNo) ? ppInvalidDefects : nonPpInvalidDefects;
-				pushUnique(targetList, record, formatBaseItem);
-			} else {
-				const targetList = /^QXWT-/i.test(record.ticketNo) ? ppDefects : nonPpDefects;
-				pushUnique(targetList, record, formatBaseItem);
-			}
-		}
-
-		if (
-			!isEmpty(record.commitNo) &&
-			!isEmpty(record.commitInfo) &&
-			record.category !== '项目打包（只作为打包登记）' &&
-			!record.category.startsWith('代码迁移-')
-		) {
-			pushUnique(commits, record, formatCommitLine);
-		}
-
-		const hasFullReviewFlow = [
-			colIndex.firstReviewer,
-			colIndex.firstReviewDate,
-			colIndex.finalReviewer,
-			colIndex.finalReviewDate,
-			colIndex.verifier,
-			colIndex.verifyDate,
-		].every((index) => index !== -1 && !isEmpty(row[index]));
-
-		if (hasFullReviewFlow) {
-			pushUnique(reviews, record, formatReviewLine);
-		}
-
-		if (record.category.startsWith('代码迁移-')) {
-			pushUnique(migrations, record, (item) => formatOtherLine(item, item.category));
-		}
-
-		if (record.category === '项目打包（只作为打包登记）') {
-			pushUnique(packs, record, (item) => formatOtherLine(item, '项目打包'));
-		}
-	}
-
+function normalizeA8Row(item, isPending) {
+	const ticketNo = String(item.ticketNo || '').trim();
+	const key = ticketNo || String(item.affairId || item.title || '');
+	const kind = item.kind === 'demand' || (!item.kind && ticketNo.startsWith('KFXQ')) ? 'demand' : 'defect';
 	return {
-		startDate,
-		endDate,
-		demands,
-		defectToDemands,
-		ppDefects,
-		nonPpDefects,
-		ppInvalidDefects,
-		nonPpInvalidDefects,
-		noCommitDefects,
-		commits,
-		reviews,
-		migrations,
-		packs,
-		achievedItems,
-		nextPlanItems,
-		inProgressDemands,
-		monthlyDemandProgress,
+		key,
+		kind,
+		isPending: Boolean(isPending),
+		ticketNo,
+		projectName: item.projectName || '',
+		title: item.title || '',
+		solver: USER_NAME || item.solver || '',
+		proposer: item.proposer || '',
+		proposeTime: item.proposeTime || '',
+		planFinishTime: item.planFinishTime || '',
+		demandLevel: item.demandLevel || '',
+		riskWarning: item.riskWarning || '',
+		status: item.status || item.affairNodeName || '',
+		remark: item.remark || '',
+		dealTime: item.dealTime || '',
+		affairId: item.affairId || '',
 	};
 }
 
+function formatA8ListText(row, isPending) {
+	const tags = [`【${row.kind === 'demand' ? '需求' : '缺陷'}】`];
+	if (row.projectName) tags.push(`【${row.projectName}】`);
+	if (isPending && row.status) tags.push(`【${row.status}】`);
+	let line = `${tags.join('')}${row.title || '暂无内容'}`;
+	if (row.ticketNo) line += `【${row.ticketNo}】`;
+	if (isPending) {
+		line += row.planFinishTime ? `【计划完成:${row.planFinishTime}】` : '【计划完成:未填写】';
+	}
+	return line;
+}
+
+function dedupeA8Rows(rows) {
+	const map = new Map();
+	for (const row of rows) {
+		if (!map.has(row.key)) map.set(row.key, row);
+	}
+	return Array.from(map.values());
+}
+
+/**
+ * 将 A8 待办 + 已办原始数据整理为日报/周报通用数据结构
+ * - 待完成 / 待解决：当前全部待办（按单号去重）
+ * - 已完成：处理时间 dealTime 落在统计周期内的已办（若该单当前又回到本人待办，则归入待办，不重复计入已完成）
+ */
+function buildA8ReportData(type, targetDate, workOrderData) {
+	const refDate = targetDate || new Date();
+	const { startDate, endDate } = getDateRange(type, refDate);
+	const { startDate: monthStartDate } = getDateRange('month', refDate);
+	const raw = workOrderData || {};
+
+	const pendingRows = dedupeA8Rows((raw.pending || []).map((it) => normalizeA8Row(it, true)));
+	const pendingKeys = new Set(pendingRows.map((r) => r.key));
+
+	const completedRaw = (raw.done || []).filter((it) => {
+		const dt = parseDateTime(it.dealTime);
+		if (!dt || dt < startDate || dt > endDate) return false;
+		const key = String(it.ticketNo || it.affairId || it.title || '');
+		return !pendingKeys.has(key);
+	});
+	const completedRows = dedupeA8Rows(completedRaw.map((it) => normalizeA8Row(it, false)));
+
+	const pendingDemands = pendingRows.filter((r) => r.kind === 'demand');
+	const pendingDefects = pendingRows.filter((r) => r.kind === 'defect');
+	const completedDemands = completedRows.filter((r) => r.kind === 'demand');
+	const completedDefects = completedRows.filter((r) => r.kind === 'defect');
+
+	const toListItem = (row) => ({
+		key: row.key,
+		date: row.dealTime || row.proposeTime,
+		plannedFinish: row.planFinishTime,
+		text: formatA8ListText(row, false),
+		projectName: row.projectName,
+		ticketNo: row.ticketNo,
+		taskStatus: '任务完成',
+		defectDetector: row.proposer,
+	});
+	const toPendingItem = (row) => ({
+		key: row.key,
+		date: row.proposeTime,
+		plannedFinish: row.planFinishTime,
+		text: formatA8ListText(row, true),
+		projectName: row.projectName,
+		productType: '',
+		productId: '',
+		ticketNo: row.ticketNo,
+		taskStatus: '进行中',
+	});
+
+	const demands = completedDemands.map(toListItem);
+	const ppDefects = completedDefects.filter((r) => /^QXWT-/i.test(r.ticketNo)).map(toListItem);
+	const nonPpDefects = completedDefects.filter((r) => !/^QXWT-/i.test(r.ticketNo)).map(toListItem);
+	const nextPlanItems = [...pendingDemands, ...pendingDefects].map(toPendingItem);
+
+	// 月度需求进度：按本月已办中的需求单去重计数 + 当前待办需求数
+	const monthDoneDemandKeys = new Set();
+	for (const it of raw.done || []) {
+		const dt = parseDateTime(it.dealTime);
+		if (!dt || dt < monthStartDate || dt > endDate) continue;
+		const kind = it.kind || (String(it.ticketNo || '').startsWith('KFXQ') ? 'demand' : 'defect');
+		if (kind !== 'demand') continue;
+		monthDoneDemandKeys.add(String(it.ticketNo || it.affairId || it.title));
+	}
+
+	return {
+		type,
+		startDate,
+		endDate,
+		pendingDemands,
+		completedDemands,
+		pendingDefects,
+		completedDefects,
+		demands,
+		defectToDemands: [],
+		ppDefects,
+		nonPpDefects,
+		ppInvalidDefects: [],
+		nonPpInvalidDefects: [],
+		noCommitDefects: [],
+		commits: [],
+		reviews: [],
+		migrations: [],
+		packs: [],
+		achievedItems: [...demands, ...ppDefects, ...nonPpDefects],
+		nextPlanItems,
+		inProgressDemands: pendingDemands.map(toPendingItem),
+		monthlyDemandProgress: {
+			month: monthStartDate.getMonth() + 1,
+			completedCount: monthDoneDemandKeys.size,
+			inProgressCount: pendingDemands.length,
+		},
+	};
+}
+
+/**
+ * 从 A8 已办/待办提取报告数据
+ * @param {string} type 'day' | 'week' | 'month'
+ * @param {Date} [targetDate] 目标日期，默认今天
+ * @param {Object} [options] { workOrderData, fetchWorkOrderList }（测试注入用）
+ */
+async function extractDeveloperReportData(type, targetDate, options = {}) {
+	const refDate = targetDate || new Date();
+	const { startDate, endDate } = getDateRange(type, refDate);
+	const { startDate: monthStartDate } = getDateRange('month', refDate);
+
+	const opts = options && typeof options === 'object' ? options : {};
+	let workOrderData = opts.workOrderData;
+	if (!workOrderData) {
+		const fetcher = opts.fetchWorkOrderList || fetchWorkOrderList;
+		// 日报只需当天已办，减少表单详情请求；周报/月报拉取本月已办以计算月度需求进度
+		const fetchStart = type === 'day' ? startDate : monthStartDate;
+		workOrderData = await fetcher({
+			startTime: formatDateTimeParam(fetchStart, false),
+			endTime: formatDateTimeParam(endDate, true),
+		});
+	}
+	return buildA8ReportData(type, refDate, workOrderData);
+}
+
+function mdCell(value) {
+	return String(value === undefined || value === null ? '' : value)
+		.replace(/\|/g, '/')
+		.replace(/\r?\n/g, ' ')
+		.trim();
+}
+
+function buildMarkdownTable(headers, rows) {
+	const lines = [
+		`| ${headers.map(mdCell).join(' | ')} |`,
+		`| ${headers.map(() => '---').join(' | ')} |`,
+	];
+	for (const row of rows) {
+		lines.push(`| ${row.map(mdCell).join(' | ')} |`);
+	}
+	return lines.join('\n');
+}
+
+function buildGroupRows(items, groupLabel, rowBuilder) {
+	const label = `${groupLabel}(${items.length})`;
+	if (!items.length) {
+		const cells = rowBuilder(null, '');
+		cells[0] = label;
+		return [cells];
+	}
+	return items.map((item, index) => {
+		const cells = rowBuilder(item, index + 1);
+		cells[0] = index === 0 ? label : '';
+		return cells;
+	});
+}
+
+/**
+ * 按参考模板生成日报 Markdown：
+ * 一、今日开发工作内容（1、需求表；2、缺陷表 + 缺陷日报统计行）
+ * 二、其他 / 三、风险预警 / 四、月度绩效任务
+ */
+function buildDayReportMarkdown(reportData) {
+	const startDate = reportData.startDate || new Date();
+	const pendingDemands = reportData.pendingDemands || [];
+	const completedDemands = reportData.completedDemands || [];
+	const pendingDefects = reportData.pendingDefects || [];
+	const completedDefects = reportData.completedDefects || [];
+
+	const demandHeaders = [
+		'类别', '序号', 'A8工单', '项目', '工单标题', '解决人',
+		'提出人', '提出时间', '计划完成时间', '需求等级', '风险预警', '状态',
+	];
+	const demandRows = [
+		...buildGroupRows(pendingDemands, '待完成', (it, idx) => [
+			'', idx, it ? it.ticketNo : '', it ? it.projectName : '', it ? it.title : '',
+			it ? it.solver : '', it ? it.proposer : '', it ? it.proposeTime : '',
+			it ? it.planFinishTime : '', it ? it.demandLevel : '', it ? it.riskWarning : '',
+			it ? it.status : '',
+		]),
+		...buildGroupRows(completedDemands, '已完成', (it, idx) => [
+			'', idx, it ? it.ticketNo : '', it ? it.projectName : '', it ? it.title : '',
+			it ? it.solver : '', it ? it.proposer : '', it ? it.proposeTime : '',
+			it ? it.planFinishTime : '', it ? it.demandLevel : '', it ? it.riskWarning : '',
+			it ? it.status : '',
+		]),
+	];
+
+	const defectHeaders = ['类别', '序号', 'A8工单', '项目', '工单标题', '解决人', '提出人', '提出时间', '备注'];
+	const defectRows = [
+		...buildGroupRows(pendingDefects, '待解决', (it, idx) => [
+			'', idx, it ? it.ticketNo : '', it ? it.projectName : '', it ? it.title : '',
+			it ? it.solver : '', it ? it.proposer : '', it ? it.proposeTime : '', it ? it.remark : '',
+		]),
+		...buildGroupRows(completedDefects, '已完成', (it, idx) => [
+			'', idx, it ? it.ticketNo : '', it ? it.projectName : '', it ? it.title : '',
+			it ? it.solver : '', it ? it.proposer : '', it ? it.proposeTime : '', it ? it.remark : '',
+		]),
+	];
+
+	const riskMap = new Map();
+	for (const row of [...pendingDemands, ...completedDemands, ...pendingDefects, ...completedDefects]) {
+		if (row.riskWarning && !riskMap.has(row.key)) riskMap.set(row.key, row);
+	}
+	const riskItems = Array.from(riskMap.values());
+
+	let markdown = '';
+	markdown += '一、今日开发工作内容：\n';
+	markdown += '1、需求\n';
+	markdown += `${buildMarkdownTable(demandHeaders, demandRows)}\n\n`;
+	markdown += '2、缺陷\n';
+	markdown += `缺陷日报(${formatISODate(startDate)}): 待解决 ${pendingDefects.length} 个，已完成 ${completedDefects.length} 个。\n`;
+	markdown += `${buildMarkdownTable(defectHeaders, defectRows)}\n\n`;
+
+	markdown += '二、其他\n';
+	const otherItems = reportData.otherItems || [];
+	if (otherItems.length > 0) {
+		markdown += buildSectionList(otherItems, '', (list) => list);
+	} else {
+		markdown += '暂无\n';
+	}
+	markdown += '\n三、风险预警\n';
+	if (riskItems.length > 0) {
+		markdown += buildSectionList(
+			riskItems.map((r) => ({ text: `【${r.ticketNo || r.kind}】${r.projectName}：${r.title}（风险预警：${r.riskWarning}）` })),
+			'',
+		);
+	} else {
+		markdown += '暂无\n';
+	}
+	markdown += '\n四、月度绩效任务\n';
+	markdown += '暂无\n';
+
+	return markdown;
+}
+
 function buildReportMarkdown(type, reportData, a8InfoMap = null) {
+	if (type === 'day') {
+		return buildDayReportMarkdown(reportData);
+	}
 	if (type === 'week') {
 		return buildWeekReportMarkdown(reportData, a8InfoMap);
 	}
@@ -751,51 +895,26 @@ async function generateReport(type, targetDate) {
 
 	const reportData = await extractDeveloperReportData(type, targetDate);
 	if (!reportData) {
-		console.warn('⚠️ 未找到工作记录数据');
-		return null;
+		throw new Error('未获取到 A8 工作数据');
 	}
 
-	const totalCount = [
-		reportData.demands.length,
-		reportData.ppDefects.length,
-		reportData.nonPpDefects.length,
-		reportData.commits.length,
-		reportData.reviews.length,
-		reportData.migrations.length,
-		reportData.packs.length,
-		reportData.noCommitDefects.length,
-		reportData.nextPlanItems.length,
-	].reduce((sum, value) => sum + value, 0);
-
-	if (totalCount === 0) {
-		console.warn('⚠️ 没有找到符合条件的开发记录');
-		return null;
-	}
-
-	// 收集未完成工作的工单号，批量查询 A8 获取开发人员和当前处理人
-	let a8InfoMap = new Map();
-	const nextPlanTicketNos = [...new Set(
-		reportData.nextPlanItems
-			.map((item) => item.ticketNo)
-			.filter((no) => no && no.match(/^(KFXQ|QXWT)-CX-\d+$/))
-	)];
-	if (nextPlanTicketNos.length > 0) {
-		console.log(`🔍 查询 A8 未完成工作处理人信息（${nextPlanTicketNos.length} 个工单）...`);
-		a8InfoMap = await batchQueryWorkorders(nextPlanTicketNos, (current, total, ticketNo) => {
-			console.log(`  ✓ [${current}/${total}] ${ticketNo}`);
-		});
-		console.log(`✅ A8 查询完成，获取 ${a8InfoMap.size} 个工单信息`);
-	}
-
-	const markdown = buildReportMarkdown(type, reportData, a8InfoMap);
+	const markdown = buildReportMarkdown(type, reportData, null);
 	const filePath = buildOutputFilePath(type, reportData.startDate, reportData.endDate);
 	fs.writeFileSync(filePath, markdown, 'utf-8');
 
 	console.log(`✅ ${REPORT_TYPE_MAP[type]}生成成功: ${filePath}`);
 	console.log(`📅 统计周期: ${formatDateCN(reportData.startDate)} ~ ${formatDateCN(reportData.endDate)}`);
-	console.log(
-		`📊 统计结果: 需求${reportData.demands.length}条，PP缺陷${reportData.ppDefects.length}条，非PP缺陷${reportData.nonPpDefects.length}条，提交${reportData.commits.length}条，评审${reportData.reviews.length}条，迁移${reportData.migrations.length}条，打包${reportData.packs.length}条`,
-	);
+	if (type === 'day') {
+		console.log(
+			`📊 数据来源 A8：需求待完成 ${reportData.pendingDemands.length} / 已完成 ${reportData.completedDemands.length}，` +
+			`缺陷待解决 ${reportData.pendingDefects.length} / 已完成 ${reportData.completedDefects.length}`,
+		);
+	} else {
+		console.log(
+			`📊 数据来源 A8：本周完成需求 ${reportData.demands.length} 个、问题修复 ${reportData.ppDefects.length + reportData.nonPpDefects.length} 个，` +
+			`当前未完成 ${reportData.nextPlanItems.length} 个`,
+		);
+	}
 
 	return filePath;
 }
@@ -859,10 +978,13 @@ module.exports = {
 	generateReport,
 	generatePerformanceStats,
 	extractDeveloperReportData,
+	buildA8ReportData,
+	buildDayReportMarkdown,
 	// 共享函数（供 generate-project-email.js 等脚本复用）
 	getColumnIndexMap,
 	buildRecord,
 	parseDate,
+	parseDateTime,
 	isDateInRange,
 	getText,
 	formatDateCN,

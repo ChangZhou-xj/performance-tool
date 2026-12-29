@@ -82,17 +82,19 @@ node generate-performance-stats.js week
 node generate-performance-stats.js day
 ```
 
-### 8. 生成日报（基于工作记录）
+### 8. 生成日报（基于 A8 已办/待办）
+
+日报/周报数据源为 A8 系统已办/待办（需在 `.env` 配置 `A8_USERNAME` / `A8_PASSWORD`，无需先下载腾讯文档 Excel）。待办取当前全部待办工单，已完成取统计周期内处理时间（`dealTime`）的已办工单。
 
 ```bash
 # 生成今天的日报
 npm run report:day
 
-# 生成指定日期的日报（格式：YYYY-MM-DD）
+# 生成指定日期的日报（格式：YYYY-MM-DD；注意待办列表始终为查询当下的实时待办）
 npm run report:day -- 2026-02-06
 ```
 
-### 9. 生成周报（基于工作记录）
+### 9. 生成周报（基于 A8 已办/待办）
 
 ```bash
 # 生成本周的周报
@@ -119,8 +121,8 @@ npm run send-email
 | `npm run generate-performance` | 生成个人绩效考核表到 `data/` 目录 | 需配置 `MONTH`、`YEAR` |
 | `npm run validate-performance` | 校验绩效数据并生成校验报告 | 无 |
 | `node generate-performance-stats.js` | 生成测试等级绩效统计报告 | `day`/`week`/`month` + 可选日期 |
-| `npm run report:day` | 生成日报（Markdown格式） | 可选：日期 `YYYY-MM-DD` |
-| `npm run report:week` | 生成周报（Markdown格式） | 可选：日期 `YYYY-MM-DD` |
+| `npm run report:day` | 生成日报（A8 已办/待办，表格 Markdown） | 可选：日期 `YYYY-MM-DD` |
+| `npm run report:week` | 生成周报（A8 已办/待办，Markdown） | 可选：日期 `YYYY-MM-DD` |
 | `npm run send-email` | 发送日报邮件 | 需先配置邮件相关环境变量 |
 | `npm run test-holiday` | 测试节假日API | 无 |
 
@@ -523,6 +525,7 @@ node send-email.js
 
 邮件样式包括：
 - 清晰的标题层级
+- 需求/缺陷带边框 HTML 表格（第一列「待完成/已完成/待解决」分组标签自动纵向合并单元格）
 - 统计数据高亮
 - 列表项美化
 - 响应式布局

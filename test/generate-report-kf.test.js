@@ -1,278 +1,197 @@
 'use strict';
 
 var assert = require('chai').assert;
-var fs = require('fs');
-var path = require('path');
-var os = require('os');
-var xlsx = require('xlsx');
-var { filterCompleted, completedTaskStatuses, extractDeveloperReportData, buildReportMarkdown, buildWeekReportMarkdown } = require('../generate-report-kf');
+var {
+  filterCompleted,
+  completedTaskStatuses,
+  extractDeveloperReportData,
+  buildA8ReportData,
+  buildReportMarkdown,
+  buildWeekReportMarkdown,
+} = require('../generate-report-kf');
 
-describe('completedTaskStatuses', function () {
-
-  it('包含开发完成和任务完成', function () {
+describe('completedTaskStatuses / filterCompleted', function () {
+  it('开发完成和任务完成视为完成状态', function () {
     assert.isTrue(completedTaskStatuses.has('开发完成'));
     assert.isTrue(completedTaskStatuses.has('任务完成'));
-  });
-
-  it('不包含测试中和进行中', function () {
-    assert.isFalse(completedTaskStatuses.has('测试中'));
     assert.isFalse(completedTaskStatuses.has('进行中'));
-  });
-});
-
-describe('filterCompleted()', function () {
-
-  it('保留开发完成和任务完成，排除其他状态', function () {
     var items = [
       { key: '1', taskStatus: '开发完成' },
-      { key: '2', taskStatus: '任务完成' },
-      { key: '3', taskStatus: '测试中' },
-      { key: '4', taskStatus: '进行中' },
+      { key: '2', taskStatus: '进行中' },
+      { key: '3', taskStatus: '任务完成' },
     ];
-    var result = filterCompleted(items);
-    assert.lengthOf(result, 2);
-    assert.equal(result[0].key, '1');
-    assert.equal(result[1].key, '2');
-  });
-
-  it('空数组返回空数组', function () {
-    assert.lengthOf(filterCompleted([]), 0);
-  });
-
-  it('taskStatus 为空或缺失的条目被排除', function () {
-    var items = [
-      { key: '1', taskStatus: '开发完成' },
-      { key: '2', taskStatus: '' },
-      { key: '3' },
-    ];
-    assert.lengthOf(filterCompleted(items), 1);
+    assert.lengthOf(filterCompleted(items), 2);
   });
 });
 
-function createMockWorkRecord(rows) {
-  var headers = [
-    '登记人', '登记日期', '开发完成日期', '类别', '任务内容',
-    '项目名称', '产品类型', '产品标识', 'A8单号、任务/问题列表编号',
-    '提交编号', '提交信息', '任务状态', '需求等级', '计划完成日期',
-    '缺陷引出人员', '缺陷引出日期', '缺陷引出部门',
-    '初审人', '初审日期', '终审人', '终审日期', '复核人', '复核日期',
-  ];
-  var data = [headers].concat(rows);
-  var ws = xlsx.utils.aoa_to_sheet(data);
-  var wb = xlsx.utils.book_new();
-  xlsx.utils.book_append_sheet(wb, ws, '工作记录');
-  var tmpPath = path.join(os.tmpdir(), 'mock-work-record-' + Date.now() + '.xlsx');
-  xlsx.writeFile(wb, tmpPath);
-  return tmpPath;
+function rawItem(overrides) {
+  return Object.assign({
+    affairId: 'A-' + Math.random(),
+    kind: 'defect',
+    ticketNo: 'QXWT-CX-2026122800001',
+    projectName: '测试项目',
+    title: '缺陷标题',
+    proposer: '张三',
+    proposeTime: '2026-12-28 10:00',
+    planFinishTime: '2026-12-31',
+    demandLevel: '高',
+    riskWarning: '',
+    status: '开发人员开发中',
+    remark: '',
+    dealTime: '2026-12-28 16:00',
+  }, overrides);
 }
 
-function makeRow(overrides) {
-  var row = [
-    '周兴杰', '2026年7月2日', '2026年7月2日', '', '',
-    '', '', '', '', '', '', '开发完成', '', '',
-    '', '', '', '', '', '', '', '', '',
-  ];
-  return Object.assign(row, overrides);
-}
+describe('buildA8ReportData()', function () {
+  it('待办归入待完成/待解决，已办按 dealTime 过滤到当日', function () {
+    var data = buildA8ReportData('day', new Date(2026, 11, 28), {
+      pending: [
+        rawItem({ ticketNo: 'QXWT-1', kind: 'defect' }),
+        rawItem({ ticketNo: 'KFXQ-1', kind: 'demand' }),
+      ],
+      done: [
+        rawItem({ ticketNo: 'QXWT-2', kind: 'defect', dealTime: '2026-12-28 11:30' }),
+        rawItem({ ticketNo: 'QXWT-3', kind: 'defect', proposeTime: '2026-12-28 09:00', dealTime: '2026-12-27 18:00' }),
+        rawItem({ ticketNo: 'KFXQ-2', kind: 'demand', dealTime: '2026-12-28 15:00' }),
+      ],
+    });
 
-describe('monthlyDemandProgress.completedCount', function () {
-  var tmpPath;
-
-  afterEach(function () {
-    if (tmpPath && fs.existsSync(tmpPath)) {
-      fs.unlinkSync(tmpPath);
-    }
+    assert.lengthOf(data.pendingDefects, 1);
+    assert.lengthOf(data.pendingDemands, 1);
+    assert.lengthOf(data.completedDefects, 1);
+    assert.equal(data.completedDefects[0].ticketNo, 'QXWT-2');
+    assert.lengthOf(data.completedDemands, 1);
+    assert.lengthOf(data.demands, 1);
   });
 
-  it('仅统计开发完成和任务完成的需求', async function () {
-    tmpPath = createMockWorkRecord([
-      makeRow({ 3: '需求', 4: '开发完成需求', 11: '开发完成' }),
-      makeRow({ 3: '需求', 4: '任务完成需求', 11: '任务完成' }),
-      makeRow({ 3: '需求', 4: '测试中需求', 11: '测试中' }),
-    ]);
-    var data = await extractDeveloperReportData('day', new Date(2026, 6, 2), tmpPath);
-    assert.equal(data.monthlyDemandProgress.completedCount, 2);
+  it('同单同时出现在待办和已办时只归入待办，且按单号去重', function () {
+    var data = buildA8ReportData('day', new Date(2026, 11, 28), {
+      pending: [
+        rawItem({ ticketNo: 'QXWT-1' }),
+        rawItem({ ticketNo: 'QXWT-1', affairId: 'A-dup' }),
+      ],
+      done: [
+        rawItem({ ticketNo: 'QXWT-1', dealTime: '2026-12-28 10:00' }),
+        rawItem({ ticketNo: 'QXWT-2', dealTime: '2026-12-28 11:00' }),
+        rawItem({ ticketNo: 'QXWT-2', dealTime: '2026-12-28 12:00' }),
+      ],
+    });
+    assert.lengthOf(data.pendingDefects, 1);
+    assert.lengthOf(data.completedDefects, 1);
+    assert.equal(data.completedDefects[0].ticketNo, 'QXWT-2');
   });
 
-  it('测试完成的需求不计入 completedCount', async function () {
-    tmpPath = createMockWorkRecord([
-      makeRow({ 3: '需求', 4: '测试完成需求', 11: '测试完成' }),
-    ]);
-    var data = await extractDeveloperReportData('day', new Date(2026, 6, 2), tmpPath);
-    assert.equal(data.monthlyDemandProgress.completedCount, 0);
+  it('extractDeveloperReportData 通过注入的 fetcher 拉取 A8 数据', async function () {
+    var calledParams = null;
+    var data = await extractDeveloperReportData('day', new Date(2026, 11, 28), {
+      fetchWorkOrderList: async function (params) {
+        calledParams = params;
+        return {
+          pending: [rawItem({ ticketNo: 'QXWT-P1', kind: 'defect' })],
+          done: [rawItem({ ticketNo: 'QXWT-D1', kind: 'defect', dealTime: '2026-12-28 14:00' })],
+        };
+      },
+    });
+    assert.equal(calledParams.startTime, '2026-12-28 00:00:00');
+    assert.equal(calledParams.endTime, '2026-12-28 23:59:59');
+    assert.lengthOf(data.pendingDefects, 1);
+    assert.lengthOf(data.completedDefects, 1);
   });
 });
 
-describe('buildReportMarkdown 日报完成状态过滤（day）', function () {
-
-  function makeReportData(overrides) {
+describe('buildReportMarkdown 日报新版模板', function () {
+  function makeDayData(overrides) {
     return Object.assign({
-      startDate: new Date(2026, 6, 6),
-      endDate: new Date(2026, 6, 6),
-      demands: [], defectToDemands: [], ppDefects: [], nonPpDefects: [],
-      ppInvalidDefects: [], nonPpInvalidDefects: [], noCommitDefects: [],
-      commits: [], reviews: [], migrations: [], packs: [],
-      achievedItems: [],
-      nextPlanItems: [],
-      inProgressDemands: [],
-      monthlyDemandProgress: { month: 7, completedCount: 0, inProgressCount: 0 },
+      startDate: new Date(2026, 11, 28),
+      endDate: new Date(2026, 11, 28, 23, 59, 59),
+      pendingDemands: [],
+      completedDemands: [],
+      pendingDefects: [],
+      completedDefects: [],
+      otherItems: [],
     }, overrides);
   }
 
-  it('需求开发仅展示开发完成和任务完成', function () {
-    var data = makeReportData({
-      demands: [
-        { key: 'd1', text: '需求A', taskStatus: '开发完成', date: '2026年7月6日' },
-        { key: 'd2', text: '需求B', taskStatus: '任务完成', date: '2026年7月6日' },
-        { key: 'd3', text: '需求C', taskStatus: '测试中', date: '2026年7月6日' },
-      ],
-    });
-    var md = buildReportMarkdown('day', data, null);
-    assert.include(md, '需求A');
-    assert.include(md, '需求B');
-    assert.notInclude(md, '需求C');
+  it('包含图片模板的章节结构、表头和缺陷日报统计行', function () {
+    var md = buildReportMarkdown('day', makeDayData({
+      pendingDefects: [rawItem({ ticketNo: 'QXWT-1' })],
+      completedDefects: [rawItem({ ticketNo: 'QXWT-2' })],
+    }), null);
+
+    assert.include(md, '一、今日开发工作内容：');
+    assert.include(md, '1、需求');
+    assert.include(md, '2、缺陷');
+    assert.include(md, '缺陷日报(2026-12-28): 待解决 1 个，已完成 1 个。');
+    assert.include(md, '二、其他');
+    assert.include(md, '三、风险预警');
+    assert.include(md, '四、月度绩效任务');
+
+    assert.include(
+      md,
+      '| 类别 | 序号 | A8工单 | 项目 | 工单标题 | 解决人 | 提出人 | 提出时间 | 计划完成时间 | 需求等级 | 风险预警 | 状态 |',
+    );
+    assert.include(
+      md,
+      '| 类别 | 序号 | A8工单 | 项目 | 工单标题 | 解决人 | 提出人 | 提出时间 | 备注 |',
+    );
+
+    // 章节顺序检查
+    var idx1 = md.indexOf('一、今日开发工作内容：');
+    var idx2 = md.indexOf('二、其他');
+    var idx3 = md.indexOf('三、风险预警');
+    var idx4 = md.indexOf('四、月度绩效任务');
+    assert.isBelow(idx1, idx2);
+    assert.isBelow(idx2, idx3);
+    assert.isBelow(idx3, idx4);
   });
 
-  it('需求开发为空时取进行中需求前2条', function () {
-    var data = makeReportData({
-      demands: [],
-      inProgressDemands: [
-        { key: 'p1', text: '进行中需求1', taskStatus: '进行中', date: '2026年7月6日', plannedFinish: '2026年7月8日' },
+  it('分组类别标签包含数量且后续行留空供 HTML 合并单元格', function () {
+    var md = buildReportMarkdown('day', makeDayData({
+      pendingDefects: [
+        rawItem({ ticketNo: 'QXWT-1' }),
+        rawItem({ ticketNo: 'QXWT-2' }),
       ],
-    });
-    var md = buildReportMarkdown('day', data, null);
-    assert.include(md, '进行中需求1');
+    }), null);
+
+    assert.include(md, '| 待解决(2) | 1 | QXWT-1 |');
+    assert.include(md, '|  | 2 | QXWT-2 |');
+    assert.include(md, '| 已完成(0) |');
+    assert.include(md, '| 待完成(0) |');
   });
 
-  it('缺陷修复2.1/2.2仅展示开发完成和任务完成（含无效缺陷）', function () {
-    var data = makeReportData({
-      ppDefects: [
-        { key: 'p1', text: 'PP缺陷A', taskStatus: '开发完成', date: '2026年7月6日' },
-        { key: 'p2', text: 'PP缺陷B', taskStatus: '测试中', date: '2026年7月6日' },
-      ],
-      ppInvalidDefects: [
-        { key: 'pi1', text: 'PP无效缺陷A', taskStatus: '任务完成', date: '2026年7月6日' },
-      ],
-      nonPpDefects: [
-        { key: 'n1', text: '非PP缺陷A', taskStatus: '开发完成', date: '2026年7月6日' },
-      ],
-    });
-    var md = buildReportMarkdown('day', data, null);
-    assert.include(md, 'PP缺陷A');
-    assert.notInclude(md, 'PP缺陷B');
-    assert.include(md, 'PP无效缺陷A');
-    assert.include(md, '非PP缺陷A');
+  it('空数据时也渲染待完成(0)/已完成(0)表格与暂无', function () {
+    var md = buildReportMarkdown('day', makeDayData(), null);
+    assert.include(md, '缺陷日报(2026-12-28): 待解决 0 个，已完成 0 个。');
+    assert.include(md, '待完成(0)');
+    assert.include(md, '已完成(0)');
+    assert.include(md, '待解决(0)');
+    assert.isAtLeast(md.indexOf('暂无'), 0);
   });
 
-  it('其他板块仅展示开发完成和任务完成', function () {
-    var data = makeReportData({
-      noCommitDefects: [
-        { key: 'n1', text: '无提交缺陷A', taskStatus: '开发完成', date: '2026年7月6日' },
-        { key: 'n2', text: '无提交缺陷B', taskStatus: '进行中', date: '2026年7月6日' },
-      ],
-      migrations: [
-        { key: 'm1', text: '迁移A', taskStatus: '任务完成', date: '2026年7月6日' },
-      ],
-      packs: [
-        { key: 'p1', text: '打包A', taskStatus: '测试中', date: '2026年7月6日' },
-      ],
-    });
-    var md = buildReportMarkdown('day', data, null);
-    var otherSection = md.slice(md.indexOf('二、其他：'), md.indexOf('三、'));
-    assert.include(otherSection, '无提交缺陷A');
-    assert.notInclude(otherSection, '无提交缺陷B');
-    assert.include(otherSection, '迁移A');
-    assert.notInclude(otherSection, '打包A');
+  it('风险预警不为空时在「三、风险预警」列出明细', function () {
+    var md = buildReportMarkdown('day', makeDayData({
+      pendingDefects: [rawItem({ ticketNo: 'QXWT-R1', riskWarning: '联调环境阻塞' })],
+    }), null);
+    var section = md.slice(md.indexOf('三、风险预警'), md.indexOf('四、月度绩效任务'));
+    assert.include(section, '联调环境阻塞');
+    assert.include(section, 'QXWT-R1');
   });
 });
 
-describe('buildWeekReportMarkdown 完成状态过滤（week）', function () {
-
-  function makeWeekData(overrides) {
-    return Object.assign({
-      month: 7,
-      monthlyDemandProgress: { month: 7, completedCount: 0, inProgressCount: 0 },
-      demands: [], defectToDemands: [], ppDefects: [], nonPpDefects: [],
-      ppInvalidDefects: [], nonPpInvalidDefects: [],
-      nextPlanItems: [],
-    }, overrides);
-  }
-
-  it('需求仅展示开发完成和任务完成', function () {
-    var data = makeWeekData({
-      demands: [
-        { key: 'd1', text: '需求A', taskStatus: '开发完成', date: '2026年7月6日' },
-        { key: 'd2', text: '需求B', taskStatus: '测试中', date: '2026年7月6日' },
-      ],
-    });
-    var md = buildWeekReportMarkdown(data, null);
-    assert.include(md, '需求A');
-    assert.notInclude(md, '需求B');
-  });
-
-  it('问题修复仅展示开发完成和任务完成', function () {
-    var data = makeWeekData({
-      ppDefects: [
-        { key: 'p1', text: 'PP缺陷A', taskStatus: '开发完成', date: '2026年7月6日' },
-        { key: 'p2', text: 'PP缺陷B', taskStatus: '测试中', date: '2026年7月6日' },
-      ],
-      nonPpDefects: [
-        { key: 'n1', text: '非PP缺陷A', taskStatus: '任务完成', date: '2026年7月6日' },
-      ],
-    });
-    var md = buildWeekReportMarkdown(data, null);
-    assert.include(md, 'PP缺陷A');
-    assert.notInclude(md, 'PP缺陷B');
-    assert.include(md, '非PP缺陷A');
-  });
-
-  it('汇总计数为过滤后的数量', function () {
-    var data = makeWeekData({
-      demands: [
-        { key: 'd1', text: '需求A', taskStatus: '开发完成', date: '2026年7月6日' },
-        { key: 'd2', text: '需求B', taskStatus: '测试中', date: '2026年7月6日' },
-      ],
-      ppDefects: [
-        { key: 'p1', text: 'PP缺陷A', taskStatus: '开发完成', date: '2026年7月6日' },
-      ],
-      nonPpDefects: [
-        { key: 'n1', text: '非PP缺陷A', taskStatus: '测试中', date: '2026年7月6日' },
+describe('buildWeekReportMarkdown A8 周报', function () {
+  it('汇总需求与问题修复数量并列出未完成工作', function () {
+    var data = buildA8ReportData('week', new Date(2026, 11, 28), {
+      pending: [rawItem({ ticketNo: 'QXWT-P', kind: 'defect', title: '未完成缺陷' })],
+      done: [
+        rawItem({ ticketNo: 'KFXQ-1', kind: 'demand', title: '本周完成需求', dealTime: '2026-12-28 10:00' }),
+        rawItem({ ticketNo: 'QXWT-1', kind: 'defect', title: '本周修复缺陷', dealTime: '2026-12-29 10:00' }),
       ],
     });
     var md = buildWeekReportMarkdown(data, null);
     assert.include(md, '需求开发（共1个）');
     assert.include(md, '问题修复（共1个）');
-  });
-});
-
-describe('连带变化：任务完成等效开发完成', function () {
-  var tmpPath;
-
-  afterEach(function () {
-    if (tmpPath && fs.existsSync(tmpPath)) {
-      fs.unlinkSync(tmpPath);
-    }
-  });
-
-  it('日报·目标达成包含任务完成条目', async function () {
-    tmpPath = createMockWorkRecord([
-      makeRow({ 3: '需求', 4: '任务完成的需求条目', 11: '任务完成' }),
-    ]);
-    var data = await extractDeveloperReportData('day', new Date(2026, 6, 2), tmpPath);
-    assert.lengthOf(data.achievedItems, 1);
-    assert.equal(data.achievedItems[0].taskStatus, '任务完成');
-    assert.include(data.achievedItems[0].text, '任务完成的需求条目');
-  });
-
-  it('日报·任务完成的缺陷附加来源信息', async function () {
-    tmpPath = createMockWorkRecord([
-      makeRow({
-        3: '缺陷', 4: '任务完成的缺陷条目', 11: '任务完成',
-        14: '张三', 15: '2026年7月2日', 16: '测试部',
-      }),
-    ]);
-    var data = await extractDeveloperReportData('day', new Date(2026, 6, 2), tmpPath);
-    assert.lengthOf(data.achievedItems, 1);
-    assert.include(data.achievedItems[0].text, '缺陷引出人:张三');
+    assert.include(md, '本周完成需求');
+    assert.include(md, '本周修复缺陷');
+    assert.include(md, '未完成缺陷');
   });
 });

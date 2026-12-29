@@ -189,9 +189,14 @@ async function sendDailyReportEmail() {
 
     console.log('找到日报文件:', reportFilePath);
 
-    // 构建动态抄送（缺陷引出人员）
+    // 构建动态抄送（A8 已完成缺陷的提出人）；查询失败不阻塞日报邮件发送
     const emailRecipientMap = buildEmailMap();
-    const reportData = await extractDeveloperReportData('day', new Date());
+    let reportData = null;
+    try {
+      reportData = await extractDeveloperReportData('day', new Date());
+    } catch (ccErr) {
+      console.warn('⚠️ 获取 A8 缺陷抄送信息失败，跳过动态抄送:', ccErr.message);
+    }
     const dynamicCc = buildDynamicCcList(reportData, emailRecipientMap);
 
     // 查询 A8 工单信息（用于无效缺陷抄送的支持人员）
@@ -214,7 +219,7 @@ async function sendDailyReportEmail() {
     }
 
     // 构建无效缺陷抄送列表
-    const invalidDefectCc = buildInvalidDefectCcList(reportData, emailRecipientMap, a8InfoMap);
+    const invalidDefectCc = buildInvalidDefectCcList(reportData || {}, emailRecipientMap, a8InfoMap);
     const finalCc = [...new Set([...recipientConfig.cc, ...dynamicCc, ...invalidDefectCc])];
     if (dynamicCc.length > 0) {
       console.log('动态抄送（缺陷引出人）:', dynamicCc.join(', '));
