@@ -108,7 +108,7 @@ npm run report:week -- 2026-02-06
 
 ### 9.1 发送周报邮件
 
-`send-week-email.js` 会实时从 A8 拉取已办/待办生成最新周报，并渲染为带边框 HTML 表格邮件发送（`ql-task-week.sh` 为青龙定时任务包装脚本，含工作日检查与 Server酱 通知，建议定时设在周五下班前，如 `30 17 * * 5`）：
+`send-week-email.js` 会实时从 A8 拉取已办/待办生成最新周报，并渲染为带边框 HTML 表格邮件发送；`ql-task-week.sh` 为青龙定时任务包装脚本（含 Server酱 通知）。**推荐青龙定时规则：`0 16 * * 6`（每周六下午 16:00）**。周报默认不做工作日拦截（周六属于周末，需正常发送），如需按工作日过滤可设 `EMAIL_WEEK_CHECK_WORKDAY=true`（或 `WEEK_CHECK_WORKDAY=true`）：
 
 ```bash
 # 预览模式：生成最新周报和 HTML 预览，不发邮件、不删除文件
@@ -306,7 +306,8 @@ node generate-performance-stats.js week 2026-02-15
 | `EMAIL_IMAP_PORT` | ❌ | IMAP端口 | `993` |
 | `EMAIL_SENT_FOLDER` | ❌ | 已发送文件夹名称 | `Sent Messages` |
 | `EMAIL_SAVE_TO_SENT` | ❌ | 是否保存到已发送 | `true` |
-| `EMAIL_CHECK_WORKDAY` | ❌ | 是否检查工作日 | `true` |
+| `EMAIL_CHECK_WORKDAY` | ❌ | 日报是否检查工作日 | `true` |
+| `EMAIL_WEEK_CHECK_WORKDAY` | ❌ | 周报是否检查工作日（默认 false，保证周六定时正常发送） | `false` |
 
 ### Server酱通知配置（可选）
 

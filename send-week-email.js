@@ -77,7 +77,7 @@ function parseYmd(str) {
  * 支持：
  *   node send-week-email.js [YYYY-MM-DD]
  *     [--file <报告md路径>] [--no-generate] [--dry-run] [--keep-file]
- *     [--ignore-workday] [--subject <邮件主题>]
+ *     [--ignore-workday] [--check-workday] [--subject <邮件主题>]
  */
 function parseCliArgs(args = []) {
   const options = {};
@@ -86,6 +86,7 @@ function parseCliArgs(args = []) {
     if (arg === '--dry-run') options.dryRun = true;
     else if (arg === '--keep-file') options.keepFile = true;
     else if (arg === '--ignore-workday') options.ignoreWorkday = true;
+    else if (arg === '--check-workday') options.checkWorkday = true;
     else if (arg === '--no-generate') options.noGenerate = true;
     else if (arg === '--file') options.filePath = args[++i];
     else if (arg.startsWith('--file=')) options.filePath = arg.slice('--file='.length);
@@ -165,8 +166,12 @@ async function sendWeeklyReportEmail(options = {}, deps = {}) {
   logger.log('执行时间:', new Date().toLocaleString('zh-CN'));
   logger.log('====================================\n');
 
-  // 工作日检查（默认检查目标日期是否为工作日）
-  const checkWorkday = !options.ignoreWorkday && env.EMAIL_CHECK_WORKDAY !== 'false';
+  // 工作日检查：周报默认定时在周六（0 16 * * 6），因此默认不做工作日拦截，周六照常发送。
+  // 如需节假日/周末跳过，显式设置 EMAIL_WEEK_CHECK_WORKDAY=true（或加 --check-workday）开启；
+  // 不受日报 EMAIL_CHECK_WORKDAY 配置影响。
+  const checkWorkday = !options.ignoreWorkday && (
+    options.checkWorkday === true || env.EMAIL_WEEK_CHECK_WORKDAY === 'true'
+  );
   if (checkWorkday) {
     const holidayService = deps.holidayService || new HolidayService();
     logger.log('检查目标日期是否为工作日...');

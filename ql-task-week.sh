@@ -1,4 +1,6 @@
 #!/usr/bin/env sh
+# 青龙周报定时任务脚本。推荐定时规则：0 16 * * 6（每周六下午 16:00）。
+# 默认不做工作日拦截（周六属于周末，需正常发送）；如需按工作日/调休过滤可设 WEEK_CHECK_WORKDAY=true。
 set -u
 
 # 青龙（/ql/shell/otask.sh 的 main）对 .sh 任务是「source」方式执行的：
@@ -194,31 +196,35 @@ main() {
 	log_info "项目目录: $PROJECT_ROOT"
 	log_info "日志文件: $LOG_FILE"
 
-	log_info "检查是否工作日"
-	check_tmp_file="${TMPDIR:-/tmp}/ql-task-week-check.$.$(date +%s).log"
-	if npm --prefix "$PROJECT_ROOT" run check-workday --silent > "$check_tmp_file" 2>&1; then
-		while IFS= read -r line || [ -n "$line" ]; do
-			log_cmd_output "$line"
-		done < "$check_tmp_file"
-		rm -f "$check_tmp_file"
-	else
-		check_status="$?"
-		while IFS= read -r line || [ -n "$line" ]; do
-			log_cmd_output "$line"
-		done < "$check_tmp_file"
-		rm -f "$check_tmp_file"
+	# 周报默认定时在每周六 16:00（0 16 * * 6），周六属于周末，默认不做工作日拦截。
+	# 如需仅在法定工作日（含调休）发送，可设置 WEEK_CHECK_WORKDAY=true。
+	if [ "${WEEK_CHECK_WORKDAY:-false}" = "true" ]; then
+		log_info "检查是否工作日（WEEK_CHECK_WORKDAY=true）"
+		check_tmp_file="${TMPDIR:-/tmp}/ql-task-week-check.$$.$(date +%s).log"
+		if npm --prefix "$PROJECT_ROOT" run check-workday --silent > "$check_tmp_file" 2>&1; then
+			while IFS= read -r line || [ -n "$line" ]; do
+				log_cmd_output "$line"
+			done < "$check_tmp_file"
+			command rm -f "$check_tmp_file"
+		else
+			check_status="$?"
+			while IFS= read -r line || [ -n "$line" ]; do
+				log_cmd_output "$line"
+			done < "$check_tmp_file"
+			command rm -f "$check_tmp_file"
 
-		if [ "$check_status" -eq 2 ]; then
-			SKIP_REASON="非工作日"
-			log_info "今天不是工作日，跳过周报生成与邮件发送"
-			return 0
+			if [ "$check_status" -eq 2 ]; then
+				SKIP_REASON="非工作日"
+				log_info "今天不是工作日，跳过周报生成与邮件发送"
+				return 0
+			fi
+
+			log_error "工作日检查失败，立即停止，退出码: ${check_status}"
+			return "$check_status"
 		fi
-
-		log_error "工作日检查失败，立即停止，退出码: ${check_status}"
-		return "$check_status"
 	fi
 
-	run_step "执行周报生成与邮件发送" npm --prefix "$PROJECT_ROOT" run send-week-email || return "$?"
+	run_step "执行周报生成与邮件发送" env EMAIL_WEEK_CHECK_WORKDAY="${EMAIL_WEEK_CHECK_WORKDAY:-false}" npm --prefix "$PROJECT_ROOT" run send-week-email || return "$?"
 	return 0
 }
 

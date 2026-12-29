@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 npm run download-work-record   # 从腾讯文档下载工作记录到 data/work-record.xlsx（绩效/项目邮件仍用）
 npm run report:day             # 生成日报（数据源：A8 已办/待办，无需下载 Excel）
 npm run report:week            # 生成周报（数据源：A8 已办/待办，新版表格模板）
-npm run send-week-email        # 生成最新周报并发送邮件（支持 --dry-run / --keep-file / --no-generate / YYYY-MM-DD）
+npm run send-week-email        # 生成最新周报并发送邮件（支持 --dry-run / --keep-file / --no-generate / YYYY-MM-DD；青龙定时推荐 0 16 * * 6 每周六16:00，默认不做工作日拦截）
 npm run send-email             # 发送日报邮件（会检查是否工作日）
 npm run generate-performance   # 生成绩效评估表
 npm run validate-performance   # 校验绩效数据

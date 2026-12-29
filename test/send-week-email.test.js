@@ -112,9 +112,9 @@ describe('sendWeeklyReportEmail 流程（mock 依赖）', function () {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('非工作日直接跳过，不生成报告也不发邮件', async function () {
+  it('非工作日直接跳过（显式开启 EMAIL_WEEK_CHECK_WORKDAY=true），不生成报告也不发邮件', async function () {
     var genCalled = false;
-    var res = await sendWeeklyReportEmail({ env: baseEnv }, makeDeps({
+    var res = await sendWeeklyReportEmail({ env: Object.assign({}, baseEnv, { EMAIL_WEEK_CHECK_WORKDAY: 'true' }) }, makeDeps({
       holidayService: {
         getDateInfo: async function () {
           return { date: '2027-01-01', type: '节假日', description: '元旦', isWorkday: false };
@@ -125,6 +125,26 @@ describe('sendWeeklyReportEmail 流程（mock 依赖）', function () {
     assert.isTrue(res.skipped);
     assert.isFalse(genCalled);
     assert.lengthOf(sentMails, 0);
+  });
+
+  it('周六定时场景：未开启 EMAIL_WEEK_CHECK_WORKDAY 时即使非工作日也正常发送（不受日报 EMAIL_CHECK_WORKDAY 影响）', async function () {
+    var env = Object.assign({}, baseEnv, {
+      EMAIL_CHECK_WORKDAY: 'true', // 日报的全局开关不应影响周报
+      EMAIL_WEEK_CHECK_WORKDAY: 'false',
+    });
+    delete env.EMAIL_WEEK_CHECK_WORKDAY; // 模拟完全未设置周报开关
+    var res = await sendWeeklyReportEmail(
+      { env: env, targetDate: new Date(2027, 0, 2) }, // 2027-01-02 周六
+      makeDeps({
+        holidayService: {
+          getDateInfo: async function () {
+            return { date: '2027-01-02', type: '周末', description: '周六', isWorkday: false };
+          },
+        },
+      }),
+    );
+    assert.isTrue(res.success);
+    assert.lengthOf(sentMails, 1);
   });
 
   it('正常发送：主题默认 Re：+文件名，抄送去重，默认删除报告文件', async function () {
