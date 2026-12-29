@@ -7,7 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 npm run download-work-record   # 从腾讯文档下载工作记录到 data/work-record.xlsx（绩效/项目邮件仍用）
 npm run report:day             # 生成日报（数据源：A8 已办/待办，无需下载 Excel）
-npm run report:week            # 生成周报（数据源：A8 已办/待办）
+npm run report:week            # 生成周报（数据源：A8 已办/待办，新版表格模板）
+npm run send-week-email        # 生成最新周报并发送邮件（支持 --dry-run / --keep-file / --no-generate / YYYY-MM-DD）
 npm run send-email             # 发送日报邮件（会检查是否工作日）
 npm run generate-performance   # 生成绩效评估表
 npm run validate-performance   # 校验绩效数据
@@ -26,7 +27,7 @@ npm run setup:a8               # 青龙首次部署：安装 Playwright 依赖�
 
 ### 核心模块
 
-- [generate-report-kf.js](generate-report-kf.js) — 日报/周报生成主逻辑（A8 数据源）。`extractDeveloperReportData` 拉取 A8 已办/待办；`buildDayReportMarkdown` 按模板输出需求表（12 列，待完成/已完成分组）和缺陷表（9 列，待解决/已完成分组 + `缺陷日报(YYYY-MM-DD)` 统计行），及「二、其他 / 三、风险预警 / 四、月度绩效任务」；`buildWeekReportMarkdown` 沿用周报版式、数据取自 A8。保留 `getColumnIndexMap`/`buildRecord` 等供 `generate-project-email.js` 复用。
+- [generate-report-kf.js](generate-report-kf.js) — 日报/周报生成主逻辑（A8 数据源）。`extractDeveloperReportData` 拉取 A8 已办/待办；`buildDayReportMarkdown` 按模板输出需求表（12 列，待完成/已完成分组）和缺陷表（9 列，待解决/已完成分组 + `缺陷日报(YYYY-MM-DD)` 统计行），及「二、其他 / 三、风险预警 / 四、月度绩效任务」；`buildWeekReportMarkdown` 按参考图 7 列周报模板输出：称呼语 +「一、本周开发工作内容」+ 两行加粗统计概览 + `1.需求`、`2.缺陷` 小节（列为 序号/事项类型/单号/核心内容/处理状态/备注/来源，本周已处理与当前待办均列出）。保留 `getColumnIndexMap`/`buildRecord` 等供 `generate-project-email.js` 复用。
 - [service/a8-service.js](service/a8-service.js) — `fetchWorkOrderList` 调用 `scripts/a8-work-list.py`（纯 HTTP：listPending/listDone + summary → CAP4 `createOrEdit` 表单详情，字段按中文 display 提取）；Python 解释器由 `A8_PYTHON` 指定（默认 `python3`，Windows 本机若缺依赖可设 `py -3.14`）。
 - [download-work-record.js](download-work-record.js) — 调用腾讯文档导出 API，轮询等待导出完成后下载到 `data/work-record.xlsx`（仅绩效/项目邮件/统计使用）。
 - [send-email.js](send-email.js) — 读取最新日报文件，转换 Markdown 为 HTML（支持 Markdown 表格渲染与第一列分组标签 `rowspan` 合并），通过腾讯企业邮 SMTP 发送。发送前调用 HolidayService 判断是否工作日。

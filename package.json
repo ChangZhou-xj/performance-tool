@@ -11,6 +11,8 @@
     "report:day": "node generate-report-kf.js day",
     "report:week": "node generate-report-kf.js week",
     "send-email": "node send-email.js",
+    "send-week-email": "node send-week-email.js",
+    "ql:week": "bash ql-task-week.sh",
     "report:project": "npm run download-work-record && node generate-project-email.js",
     "send-project-email": "npm run download-work-record && node generate-project-email.js --send",
     "ql:project": "bash ql-task-project.sh",

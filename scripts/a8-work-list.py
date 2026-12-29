@@ -196,6 +196,7 @@ def extract_fields_from_form(form_payload, list_item, source):
         'kind': classify_kind(ticket_no, subject, field_info),
         'ticketNo': ticket_no,
         'projectName': project_name,
+        'productName': get_field(field_info, '产品名称', '二级产线'),
         'title': title,
         'proposer': proposer,
         'proposeTime': propose_time,

@@ -337,6 +337,8 @@ class EmailService {
     }
     // 转义剩余文本
     result += this.escapeHtml(text.slice(lastIndex));
+    // 支持 **加粗** 语法（在 HTML 转义后替换，避免注入风险）
+    result = result.replace(/\*\*([^*]+)\*\*/g, '<strong style="font-weight:bold;color:#1a1a1a;">$1</strong>');
     return result;
   }
 
@@ -380,10 +382,15 @@ class EmailService {
       }
     });
 
+    const isWeekTable = (headers[0] || '').trim() === '序号';
+    const isCenterCol = (idx) => isWeekTable ? [0, 1, 4, 6].includes(idx) : idx <= 1;
+    const isNowrapCol = (idx) => isWeekTable ? [0, 1, 4, 6].includes(idx) : idx <= 1;
+    const isNowrapHead = (idx) => isWeekTable ? ![2, 3].includes(idx) : idx <= 1;
+
     let html = '<table class="work-table" border="1" cellspacing="0" cellpadding="6" style="width:100%;border-collapse:collapse;font-size:13px;line-height:1.6;margin:8px 0 16px 0;">';
     html += '<thead><tr>';
     for (let hIdx = 0; hIdx < headers.length; hIdx++) {
-      const nowrap = hIdx <= 1 ? 'white-space:nowrap;' : '';
+      const nowrap = isNowrapHead(hIdx) ? 'white-space:nowrap;' : '';
       html += `<th style="border:1px solid #999999;background-color:#f2f4f8;padding:8px 6px;text-align:center;font-weight:600;${nowrap}">${this.renderInlineMarkdown(headers[hIdx])}</th>`;
     }
     html += '</tr></thead><tbody>';
@@ -394,8 +401,8 @@ class EmailService {
         if (c === 0 && rowMeta[r].skip) continue;
         const val = row[c] !== undefined ? row[c] : '';
         const rowspanAttr = c === 0 && rowMeta[r].span > 1 ? ` rowspan="${rowMeta[r].span}"` : '';
-        const align = c <= 1 ? 'center' : 'left';
-        const nowrap = c <= 1 ? 'white-space:nowrap;' : '';
+        const align = isCenterCol(c) ? 'center' : 'left';
+        const nowrap = isNowrapCol(c) ? 'white-space:nowrap;' : '';
         html += `<td${rowspanAttr} style="border:1px solid #999999;padding:8px 6px;vertical-align:middle;text-align:${align};${nowrap}">${this.renderInlineMarkdown(val)}</td>`;
       }
       html += '</tr>';
@@ -445,8 +452,8 @@ class EmailService {
         continue;
       }
 
-      // 处理新版日报子标题（1、需求 / 2、缺陷）与缺陷统计行
-      if (/^\d+、\s*(需求|缺陷)$/.test(trimmedLine)) {
+      // 处理新版日报/周报子标题（1、需求 / 2、缺陷 / 1.需求 / 2.缺陷）与缺陷统计行
+      if (/^\d+[、.]\s*(需求|缺陷)$/.test(trimmedLine)) {
         html += `<div style="font-weight:bold;font-size:14px;margin:14px 0 6px 16px;color:#1a1a1a;">${this.renderInlineMarkdown(trimmedLine)}</div>`;
         continue;
       }

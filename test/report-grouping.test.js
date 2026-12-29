@@ -55,24 +55,30 @@ describe('日报需求与缺陷分组顺序', function () {
   });
 });
 
-describe('buildWeekReportMarkdown 未完成工作（week）', function () {
-  it('列出全部未完成工作', function () {
+describe('周报新版模板未完成事项（week）', function () {
+  it('待办需求显示进行中、待办缺陷显示待解决，已办显示已完成', function () {
     var md = buildWeekReportMarkdown({
-      month: 6,
-      monthlyDemandProgress: { month: 6, completedCount: 0, inProgressCount: 1 },
-      demands: [], defectToDemands: [], ppDefects: [], nonPpDefects: [],
-      nextPlanItems: [{ key: 'A', text: '未完成事项A', plannedFinish: '2026-06-28' }],
+      startDate: new Date(2026, 11, 28),
+      endDate: new Date(2027, 0, 3),
+      pendingDemands: [{ key: 'D1', ticketNo: 'KFXQ-A', title: '未完成需求A', proposeTime: '2026-12-28 09:00' }],
+      completedDemands: [{ key: 'D2', ticketNo: 'KFXQ-C', title: '已完成需求C', proposeTime: '2026-12-20 09:00' }],
+      pendingDefects: [{ key: 'B1', ticketNo: 'QXWT-A', title: '待解决缺陷A', proposeTime: '2026-12-28 10:00' }],
+      completedDefects: [],
     }, null);
-    assert.include(md, '未完成事项A');
+    var demandPart = md.slice(md.indexOf('1.需求'), md.indexOf('2.缺陷'));
+    var defectPart = md.slice(md.indexOf('2.缺陷'));
+    assert.include(demandPart, '| KFXQ-A | 未完成需求A | 进行中 |');
+    assert.include(demandPart, '| KFXQ-C | 已完成需求C | 已完成 |');
+    assert.include(defectPart, '| QXWT-A | 待解决缺陷A | 待解决 |');
   });
 
-  it('无未完成工作时显示暂无', function () {
+  it('无待办事项时统计为 0 且对应小节显示暂无', function () {
     var md = buildWeekReportMarkdown({
-      month: 6,
-      monthlyDemandProgress: { month: 6, completedCount: 0, inProgressCount: 0 },
-      demands: [], defectToDemands: [], ppDefects: [], nonPpDefects: [],
-      nextPlanItems: [],
+      startDate: new Date(2026, 11, 28),
+      endDate: new Date(2027, 0, 3),
+      pendingDemands: [], completedDemands: [], pendingDefects: [], completedDefects: [],
     }, null);
-    assert.ok(/未完成工作\n\s+暂无/.test(md));
+    assert.include(md, '1.需求\n暂无');
+    assert.include(md, '2.缺陷\n暂无');
   });
 });

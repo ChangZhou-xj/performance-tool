@@ -453,76 +453,65 @@ function groupNextPlanItems(items) {
 	return { dockingItems, devItems };
 }
 
-function formatPercentage(value) {
-	if (!Number.isFinite(value)) {
-		return '0%';
-	}
+/**
+ * 参考周报模板（7 列表格版）：
+ * 称呼语 → 一、本周开发工作内容 → 两行加粗统计概览 → 1.需求 / 2.缺陷 7 列表格
+ * 列：序号 | 事项类型 | 单号 | 核心内容 | 处理状态 | 备注 | 来源
+ */
+function buildWeekReportMarkdown(reportData) {
+	const startDate = reportData.startDate || new Date();
+	const endDate = reportData.endDate || startDate;
+	const nowHour = new Date().getHours();
+	const greetTime = nowHour < 12 ? '上午好' : nowHour < 18 ? '下午好' : '晚上好';
 
-	const rounded = Number(value.toFixed(2));
-	return `${rounded}%`;
-}
+	const pendingDemands = reportData.pendingDemands || [];
+	const completedDemands = reportData.completedDemands || [];
+	const pendingDefects = reportData.pendingDefects || [];
+	const completedDefects = reportData.completedDefects || [];
 
-function buildWeekSummary(reportData) {
-	const demandCount = filterCompleted([...reportData.demands, ...reportData.defectToDemands]).length;
-	const defectCount = filterCompleted([...reportData.ppDefects, ...reportData.nonPpDefects]).length;
+	const countToSolve = (list) => list.filter((r) => String(r.status || '').includes('待解决')).length;
+	const toSolveDefect = countToSolve(pendingDefects);
+	const toSolveDemand = countToSolve(pendingDemands);
 
-	return `● 需求开发（共${demandCount}个）\n● 问题修复（共${defectCount}个）\n`;
-}
+	const headers = ['序号', '事项类型', '单号', '核心内容', '处理状态', '备注', '来源'];
 
-function buildWeekFocus(reportData) {
-	const {
-		month,
-		completedCount,
-		inProgressCount,
-	} = reportData.monthlyDemandProgress;
-	const totalCount = completedCount + inProgressCount;
-	const completedRatio = totalCount > 0 ? (completedCount / totalCount) * 100 : 0;
-	const inProgressRatio = totalCount > 0 ? (inProgressCount / totalCount) * 100 : 0;
+	const buildRow = (row, kindLabel, isPending, idx) => {
+		let coreContent = String(row.title || '').trim();
+		const tag = String(row.productName || row.projectName || '').trim();
+		if (coreContent && tag && !coreContent.startsWith('【')) {
+			coreContent = `【${tag}】${coreContent}`;
+		}
+		let statusText = '已完成';
+		if (isPending) {
+			statusText = (String(row.status || '').includes('待解决') || kindLabel === '缺陷') ? '待解决' : '进行中';
+		}
+		const proposeDt = parseDateTime(row.proposeTime);
+		const sourceText = proposeDt && proposeDt >= startDate && proposeDt <= endDate
+			? '本周新增'
+			: '往期遗留';
+		return [idx, kindLabel, row.ticketNo || '', coreContent, statusText, row.remark || '', sourceText];
+	};
 
-	return (
-		`1. ${month}月份月度任务开发` +
-		`（开发完成${completedCount}个，占比${formatPercentage(completedRatio)}；` +
-		`进行中${inProgressCount}个，占比${formatPercentage(inProgressRatio)}）\n`
-	);
-}
-
-function buildWeekReportMarkdown(reportData, a8InfoMap = null) {
-	const defectItems = filterCompleted(collectUniqueItems(
-		reportData.ppDefects,
-		reportData.nonPpDefects,
-	));
-	const nextPlanItems = collectUniqueItems(reportData.nextPlanItems);
-	// const { dockingItems, devItems } = groupNextPlanItems(nextPlanItems);
+	const buildSectionTable = (pendingList, completedList, kindLabel) => {
+		const all = [
+			...pendingList.map((r) => ({ r, pending: true })),
+			...completedList.map((r) => ({ r, pending: false })),
+		];
+		if (!all.length) return '暂无';
+		const rows = all.map((entry, i) => buildRow(entry.r, kindLabel, entry.pending, i + 1));
+		return buildMarkdownTable(headers, rows);
+	};
 
 	let markdown = '';
-	markdown += '领导好，本周工作内容如下：\n\n';
-	markdown += '本周内容\n';
-	markdown += buildWeekSummary(reportData);
-	markdown += '\n';
-	markdown += '重点工作\n';
-	markdown += buildWeekFocus(reportData);
-	markdown += '\n';
-	markdown += '需求\n';
-	markdown += buildSectionList(filterCompleted([...reportData.demands, ...reportData.defectToDemands]), '');
-	markdown += '\n';
-	markdown += '问题修复\n';
-	markdown += buildSectionList(defectItems, '');
-	markdown += '\n';
-	markdown += '未完成工作\n';
-	// if (dockingItems.length === 0 && devItems.length === 0) {
-	if (nextPlanItems.length === 0) {
-		markdown += `  暂无\n`;
-	} else {
-		// if (dockingItems.length > 0) {
-		// 	markdown += `  项目对接：\n`;
-		// 	markdown += buildSectionList(dockingItems, '    ', sortByPlannedFinishPriority, a8InfoMap);
-		// }
-		// if (devItems.length > 0) {
-		// 	markdown += `  开发工作：\n`;
-		// 	markdown += buildSectionList(devItems, '    ', sortByPlannedFinishPriority, a8InfoMap);
-		// }
-		markdown += buildSectionList(nextPlanItems, '    ', sortByPlannedFinishPriority, a8InfoMap);
-	}
+	markdown += `尊敬的领导，${greetTime}：\n\n`;
+	markdown += '一、本周开发工作内容：\n\n';
+	const cutoffDate = endDate > new Date() ? new Date() : endDate;
+	markdown += `**截止${cutoffDate.getMonth() + 1}月${cutoffDate.getDate()}号，目前缺陷剩余待办${pendingDefects.length}个，待解决${toSolveDefect}个；待办需求${pendingDemands.length}个，待解决${toSolveDemand}个。**\n`;
+	markdown += `**本周共处理需求 ${completedDemands.length} 个、缺陷 ${completedDefects.length} 个**\n\n`;
+	markdown += '1.需求\n';
+	markdown += `${buildSectionTable(pendingDemands, completedDemands, '需求')}\n\n`;
+	markdown += '2.缺陷\n';
+	markdown += `${buildSectionTable(pendingDefects, completedDefects, '缺陷')}\n`;
 
 	return markdown;
 }
@@ -537,6 +526,7 @@ function normalizeA8Row(item, isPending) {
 		isPending: Boolean(isPending),
 		ticketNo,
 		projectName: item.projectName || '',
+		productName: item.productName || '',
 		title: item.title || '',
 		solver: USER_NAME || item.solver || '',
 		proposer: item.proposer || '',
@@ -729,6 +719,23 @@ function buildGroupRows(items, groupLabel, rowBuilder) {
  */
 function buildDayReportMarkdown(reportData) {
 	const startDate = reportData.startDate || new Date();
+	const pendingDefects = reportData.pendingDefects || [];
+	const completedDefects = reportData.completedDefects || [];
+
+	return buildNewTemplateMarkdown(reportData, {
+		sectionTitle: '一、今日开发工作内容：',
+		summaryLine: (sd) =>
+			`缺陷日报(${formatISODate(sd)}): 待解决 ${pendingDefects.length} 个，已完成 ${completedDefects.length} 个。`,
+		monthlyTaskText: '暂无',
+	});
+}
+
+/**
+ * 新版日报/周报共用的表格模板渲染
+ */
+function buildNewTemplateMarkdown(reportData, options) {
+	const startDate = reportData.startDate || new Date();
+	const endDate = reportData.endDate || startDate;
 	const pendingDemands = reportData.pendingDemands || [];
 	const completedDemands = reportData.completedDemands || [];
 	const pendingDefects = reportData.pendingDefects || [];
@@ -772,11 +779,11 @@ function buildDayReportMarkdown(reportData) {
 	const riskItems = Array.from(riskMap.values());
 
 	let markdown = '';
-	markdown += '一、今日开发工作内容：\n';
+	markdown += `${options.sectionTitle}\n`;
 	markdown += '1、需求\n';
 	markdown += `${buildMarkdownTable(demandHeaders, demandRows)}\n\n`;
 	markdown += '2、缺陷\n';
-	markdown += `缺陷日报(${formatISODate(startDate)}): 待解决 ${pendingDefects.length} 个，已完成 ${completedDefects.length} 个。\n`;
+	markdown += `${options.summaryLine(startDate, endDate, pendingDefects.length, completedDefects.length)}\n`;
 	markdown += `${buildMarkdownTable(defectHeaders, defectRows)}\n\n`;
 
 	markdown += '二、其他\n';
@@ -796,7 +803,7 @@ function buildDayReportMarkdown(reportData) {
 		markdown += '暂无\n';
 	}
 	markdown += '\n四、月度绩效任务\n';
-	markdown += '暂无\n';
+	markdown += `${options.monthlyTaskText || '暂无'}\n`;
 
 	return markdown;
 }
@@ -904,17 +911,10 @@ async function generateReport(type, targetDate) {
 
 	console.log(`✅ ${REPORT_TYPE_MAP[type]}生成成功: ${filePath}`);
 	console.log(`📅 统计周期: ${formatDateCN(reportData.startDate)} ~ ${formatDateCN(reportData.endDate)}`);
-	if (type === 'day') {
-		console.log(
-			`📊 数据来源 A8：需求待完成 ${reportData.pendingDemands.length} / 已完成 ${reportData.completedDemands.length}，` +
-			`缺陷待解决 ${reportData.pendingDefects.length} / 已完成 ${reportData.completedDefects.length}`,
-		);
-	} else {
-		console.log(
-			`📊 数据来源 A8：本周完成需求 ${reportData.demands.length} 个、问题修复 ${reportData.ppDefects.length + reportData.nonPpDefects.length} 个，` +
-			`当前未完成 ${reportData.nextPlanItems.length} 个`,
-		);
-	}
+	console.log(
+		`📊 数据来源 A8：需求待完成 ${reportData.pendingDemands.length} / 已完成 ${reportData.completedDemands.length}，` +
+		`缺陷待解决 ${reportData.pendingDefects.length} / 已完成 ${reportData.completedDefects.length}`,
+	);
 
 	return filePath;
 }

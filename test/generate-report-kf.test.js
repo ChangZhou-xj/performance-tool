@@ -178,20 +178,49 @@ describe('buildReportMarkdown 日报新版模板', function () {
   });
 });
 
-describe('buildWeekReportMarkdown A8 周报', function () {
-  it('汇总需求与问题修复数量并列出未完成工作', function () {
-    var data = buildA8ReportData('week', new Date(2026, 11, 28), {
-      pending: [rawItem({ ticketNo: 'QXWT-P', kind: 'defect', title: '未完成缺陷' })],
+describe('buildWeekReportMarkdown 参考图 7 列周报模板', function () {
+  it('包含称呼语、两行加粗统计概览、1.需求/2.缺陷小节和 7 列表格', function () {
+    var data = buildA8ReportData('week', new Date(2026, 11, 29), {
+      pending: [
+        rawItem({ ticketNo: 'QXWT-P', kind: 'defect', title: '未完成缺陷', productName: '预算绩效一体化', proposeTime: '2026-12-28 09:00' }),
+        rawItem({ ticketNo: 'KFXQ-P', kind: 'demand', title: '未完成需求', proposeTime: '2026-12-20 09:00' }),
+      ],
       done: [
-        rawItem({ ticketNo: 'KFXQ-1', kind: 'demand', title: '本周完成需求', dealTime: '2026-12-28 10:00' }),
-        rawItem({ ticketNo: 'QXWT-1', kind: 'defect', title: '本周修复缺陷', dealTime: '2026-12-29 10:00' }),
+        rawItem({ ticketNo: 'KFXQ-1', kind: 'demand', title: '本周完成需求', dealTime: '2026-12-28 10:00', proposeTime: '2026-12-28 08:00', productName: '内测标准产品' }),
+        rawItem({ ticketNo: 'QXWT-1', kind: 'defect', title: '本周修复缺陷', dealTime: '2026-12-29 10:00', proposeTime: '2026-12-25 09:00' }),
+        rawItem({ ticketNo: 'QXWT-OLD', kind: 'defect', title: '上周完成缺陷', dealTime: '2026-12-25 10:00' }),
       ],
     });
     var md = buildWeekReportMarkdown(data, null);
-    assert.include(md, '需求开发（共1个）');
-    assert.include(md, '问题修复（共1个）');
-    assert.include(md, '本周完成需求');
-    assert.include(md, '本周修复缺陷');
-    assert.include(md, '未完成缺陷');
+    assert.equal(buildReportMarkdown('week', data, null), md);
+
+    assert.match(md, /^尊敬的领导，(上午好|下午好|晚上好)：/);
+    assert.include(md, '一、本周开发工作内容：');
+    assert.include(md, '**截止12月29号，目前缺陷剩余待办1个，待解决0个；待办需求1个，待解决0个。**');
+    assert.include(md, '**本周共处理需求 1 个、缺陷 1 个**');
+    assert.include(md, '1.需求\n');
+    assert.include(md, '2.缺陷\n');
+    assert.include(md, '| 序号 | 事项类型 | 单号 | 核心内容 | 处理状态 | 备注 | 来源 |');
+
+    var demandPart = md.slice(md.indexOf('1.需求'), md.indexOf('2.缺陷'));
+    assert.include(demandPart, '| 1 | 需求 | KFXQ-P | 【测试项目】未完成需求 | 进行中 |');
+    assert.include(demandPart, '往期遗留');
+    assert.include(demandPart, '| 2 | 需求 | KFXQ-1 | 【内测标准产品】本周完成需求 | 已完成 |');
+    assert.include(demandPart, '本周新增');
+    assert.notInclude(demandPart, 'QXWT-');
+
+    var defectPart = md.slice(md.indexOf('2.缺陷'));
+    assert.include(defectPart, '| 1 | 缺陷 | QXWT-P | 【预算绩效一体化】未完成缺陷 | 待解决 |');
+    assert.include(defectPart, 'QXWT-1');
+    assert.notInclude(defectPart, 'QXWT-OLD');
+  });
+
+  it('周报空数据时两行统计为 0 且小节显示暂无', function () {
+    var data = buildA8ReportData('week', new Date(2026, 11, 29), { pending: [], done: [] });
+    var md = buildWeekReportMarkdown(data, null);
+    assert.include(md, '目前缺陷剩余待办0个，待解决0个；待办需求0个，待解决0个。');
+    assert.include(md, '本周共处理需求 0 个、缺陷 0 个');
+    assert.include(md, '1.需求\n暂无');
+    assert.include(md, '2.缺陷\n暂无');
   });
 });

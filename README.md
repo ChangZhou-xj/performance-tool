@@ -96,6 +96,8 @@ npm run report:day -- 2026-02-06
 
 ### 9. 生成周报（基于 A8 已办/待办）
 
+周报采用参考图 7 列模板：开头为「尊敬的领导，上午好/下午好/晚上好：」+「一、本周开发工作内容：」+ 两行加粗统计概览（截止当前的缺陷/需求剩余待办与待解决数、本周共处理需求与缺陷数）+ `1.需求`、`2.缺陷` 两个小节，表格列为 `序号 | 事项类型 | 单号 | 核心内容 | 处理状态 | 备注 | 来源`。已完成项取本周（周一至周日）`dealTime` 的已办工单（处理状态显示「已完成」），当前待办排在已完成前（需求显示「进行中」、缺陷显示「待解决」）；「核心内容」为 `【产品名称】工单标题`（标题已带【】前缀时不重复拼接）；「来源」按 `提出日期` 是否落在本周内判断为「本周新增」或「往期遗留」；「备注」取 A8 表单 `开发备注` 字段（该字段有值才显示）。
+
 ```bash
 # 生成本周的周报
 npm run report:week
@@ -103,6 +105,23 @@ npm run report:week
 # 生成指定日期所在周的周报
 npm run report:week -- 2026-02-06
 ```
+
+### 9.1 发送周报邮件
+
+`send-week-email.js` 会实时从 A8 拉取已办/待办生成最新周报，并渲染为带边框 HTML 表格邮件发送（`ql-task-week.sh` 为青龙定时任务包装脚本，含工作日检查与 Server酱 通知，建议定时设在周五下班前，如 `30 17 * * 5`）：
+
+```bash
+# 预览模式：生成最新周报和 HTML 预览，不发邮件、不删除文件
+npm run send-week-email -- --dry-run
+
+# 正式发送本周周报邮件（默认发送成功后删除生成的 md 文件，与日报邮件一致）
+npm run send-week-email
+
+# 指定某周发送、保留报告文件、跳过工作日检查
+npm run send-week-email -- 2026-12-25 --keep-file --ignore-workday
+```
+
+收件人/抄送规则：优先取 `EMAIL_WEEK_TO` / `EMAIL_WEEK_CC`，未配置时回退 `EMAIL_TO` / `EMAIL_CC`（自动剔除与收件人重复的抄送）；主题默认为 `Re：工作周报--{DEPARTMENT}--{USER_NAME}--{起YYYYMMDD}-{止DD}`（可用 `EMAIL_WEEK_SUBJECT` 或 `--subject` 覆盖）；可通过 `WEEK_REPORT_DATE=YYYY-MM-DD` 指定定时任务统计的周。
 
 ### 10. 发送邮件（需先配置好环境变量）
 
@@ -122,8 +141,9 @@ npm run send-email
 | `npm run validate-performance` | 校验绩效数据并生成校验报告 | 无 |
 | `node generate-performance-stats.js` | 生成测试等级绩效统计报告 | `day`/`week`/`month` + 可选日期 |
 | `npm run report:day` | 生成日报（A8 已办/待办，表格 Markdown） | 可选：日期 `YYYY-MM-DD` |
-| `npm run report:week` | 生成周报（A8 已办/待办，Markdown） | 可选：日期 `YYYY-MM-DD` |
+| `npm run report:week` | 生成周报（A8 已办/待办，表格 Markdown） | 可选：日期 `YYYY-MM-DD` |
 | `npm run send-email` | 发送日报邮件 | 需先配置邮件相关环境变量 |
+| `npm run send-week-email` | 生成并发送周报邮件（A8 新版表格模板） | 可选：`-- YYYY-MM-DD`、`-- --dry-run`、`-- --keep-file`、`-- --no-generate`、`-- --ignore-workday` |
 | `npm run test-holiday` | 测试节假日API | 无 |
 
 ---
